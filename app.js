@@ -128,13 +128,20 @@ function localStore() {
     async add(c, d) { const l = read(key(c), []); l.push({ ...d, id: uid('x') }); write(key(c), l); emit(); },
     async update(c, id, p) { write(key(c), read(key(c), []).map(x => (x.id === id ? { ...x, ...p } : x))); emit(); },
     async remove(c, id) { write(key(c), read(key(c), []).filter(x => x.id !== id)); emit(); },
+    googleUser: () => null,
+    async signInGoogle() { throw new Error('demo'); },
+    deviceId: () => 'this',
+    async touchDevice(info) { const d = read('nj_demo_devices', {}); d.this = { ...(d.this || {}), ...info, lastSeen: Date.now() }; write('nj_demo_devices', d); },
+    watchDevices(cb) { const go = () => cb(Object.entries(read('nj_demo_devices', {})).map(([id, x]) => ({ id, ...x }))); setTimeout(go, 0); const t = setInterval(go, 3000); return () => clearInterval(t); },
+    async removeDevice(id) { const d = read('nj_demo_devices', {}); delete d[id]; write('nj_demo_devices', d); },
     // الدوري بين العوائل (في وضع التجربة كله على هالجهاز)
     async createLeague(name, title) { const L = read('nj_demo_leagues', {}); const lid = uid('L'); const code = newCode(); L[lid] = { name, code, members: ['demo'], createdBy: 'demo', scores: {} }; write('nj_demo_leagues', L); return { lid, code }; },
     async peekLeague(code) { const L = read('nj_demo_leagues', {}); const lid = Object.keys(L).find(k => L[k].code === code); if (!lid) throw new Error('notfound'); const f = L[lid].scores[L[lid].createdBy]; return { lid, name: L[lid].name, from: f?.title || '' }; },
     async joinLeague(code) { const L = read('nj_demo_leagues', {}); const lid = Object.keys(L).find(k => L[k].code === code); if (!lid) throw new Error('notfound'); if (!L[lid].members.includes('demo')) L[lid].members.push('demo'); write('nj_demo_leagues', L); return { lid, name: L[lid].name }; },
     async leaveLeague(lid) { const L = read('nj_demo_leagues', {}); if (L[lid]) { L[lid].members = L[lid].members.filter(x => x !== 'demo'); delete L[lid].scores.demo; write('nj_demo_leagues', L); } },
+    async renameLeague(lid, name, groupNames) { const L = read('nj_demo_leagues', {}); if (L[lid]) { L[lid].name = name; L[lid].groupNames = groupNames; write('nj_demo_leagues', L); } },
     async publishScore(lid, data) { const L = read('nj_demo_leagues', {}); if (L[lid]?.members.includes('demo')) { L[lid].scores.demo = data; write('nj_demo_leagues', L); } },
-    watchLeague(lid, cb) { const go = () => { const x = read('nj_demo_leagues', {})[lid]; cb(x ? { name: x.name, members: x.members, scores: Object.fromEntries(Object.entries(x.scores).filter(([k]) => x.members.includes(k))) } : null); }; setTimeout(go, 0); const t = setInterval(go, 3000); return () => clearInterval(t); },
+    watchLeague(lid, cb) { const go = () => { const x = read('nj_demo_leagues', {})[lid]; cb(x ? { name: x.name, groupNames: x.groupNames || {}, members: x.members, scores: Object.fromEntries(Object.entries(x.scores).filter(([k]) => x.members.includes(k))) } : null); }; setTimeout(go, 0); const t = setInterval(go, 3000); return () => clearInterval(t); },
   };
 }
 
@@ -162,7 +169,7 @@ async function firebaseStore(cfg) {
   const fam = (...p) => F.doc(db, 'families', fid(), ...p);
   const col = c => F.collection(db, 'families', fid(), c);
   const bg = p => { p.catch(fail); };
-  const unsubs = [];
+  const unsubs = []; let subHandlers = null;
   return {
     mode: 'cloud',
     familyId: fid,
@@ -196,6 +203,7 @@ async function firebaseStore(cfg) {
       localStorage.removeItem(LS.family);
     },
     subscribe(h) {
+      subHandlers = h;
       unsubs.splice(0).forEach(u => u());
       if (!fid()) return;
       const lost = err => { console.error(err); if (err.code === 'permission-denied') h.lost?.(); };
@@ -208,6 +216,25 @@ async function firebaseStore(cfg) {
     async add(c, d) { bg(F.setDoc(F.doc(col(c)), d)); },
     async update(c, id, p) { bg(F.updateDoc(F.doc(col(c), id), p)); },
     async remove(c, id) { bg(F.deleteDoc(F.doc(col(c), id))); },
+    // دخول الوالدين بحساب Google: نربطه بنفس الجهاز (نفس المعرف)، ولو الحساب مستخدم بجهاز ثاني ندخل فيه ونسجل الجهاز من جديد برمز العائلة
+    googleUser() { const u = auth.currentUser; const g = u?.providerData?.find(x => x.providerId === 'google.com'); return g ? { email: g.email, name: g.displayName } : null; },
+    async signInGoogle() {
+      const provider = new Au.GoogleAuthProvider(); provider.setCustomParameters({ prompt: 'select_account' });
+      try { await Au.linkWithPopup(auth.currentUser, provider); }
+      catch (e) {
+        if (e.code !== 'auth/credential-already-in-use' && e.code !== 'auth/email-already-in-use') throw e;
+        const cred = Au.GoogleAuthProvider.credentialFromError(e); if (!cred) throw e;
+        const code = state.config?.joinCode; const id = fid();
+        await Au.signInWithCredential(auth, cred);
+        if (id && code) await F.setDoc(F.doc(db, 'families', id, 'devices', auth.currentUser.uid), { code, joinedAt: Date.now() }, { merge: true });
+        if (id) this.subscribe(subHandlers);
+      }
+      return this.googleUser();
+    },
+    deviceId: () => auth.currentUser?.uid,
+    async touchDevice(info) { if (!fid() || !auth.currentUser) return; await F.setDoc(F.doc(db, 'families', fid(), 'devices', auth.currentUser.uid), { ...info, lastSeen: Date.now() }, { merge: true }); },
+    watchDevices(cb) { return F.onSnapshot(F.collection(db, 'families', fid(), 'devices'), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => console.warn(e)); },
+    async removeDevice(id) { await F.deleteDoc(F.doc(db, 'families', fid(), 'devices', id)); },
     // الدوري بين العوائل: leagues/{lid} فيه العوائل المشتركة، وكل عائلة تنشر نسبها فقط في scores/{fid}
     async createLeague(name) {
       for (let tries = 0; tries < 5; tries++) {
@@ -238,6 +265,7 @@ async function firebaseStore(cfg) {
       const l = (await F.getDoc(ref)).data();
       if (l?.members.includes(fid())) await F.updateDoc(ref, { members: l.members.filter(x => x !== fid()), by: fid() });
     },
+    async renameLeague(lid, name, groupNames) { await F.updateDoc(F.doc(db, 'leagues', lid), { name, groupNames, by: fid() }); },
     async publishScore(lid, data) { await F.setDoc(F.doc(db, 'leagues', lid, 'scores', fid()), data); },
     watchLeague(lid, cb) {
       let meta = null, scores = {};
@@ -305,7 +333,13 @@ function saveSnapshot() {
 }
 
 function session() { try { return JSON.parse(localStorage.getItem(LS.session)); } catch { return null; } }
-function setSession(s) { if (s) localStorage.setItem(LS.session, JSON.stringify(s)); else localStorage.removeItem(LS.session); }
+function setSession(s) {
+  if (s) localStorage.setItem(LS.session, JSON.stringify(s)); else localStorage.removeItem(LS.session);
+  if (s && !s.asParent) { const m = member(s.id); if (m) touchDevice({ role: m.role, memberId: m.id, name: m.name }); }
+}
+// اسم الجهاز في قائمة الأجهزة: نوعه + آخر من دخل منه
+const deviceKind = () => { const u = navigator.userAgent; return /iPad/.test(u) ? 'آيباد' : /iPhone/.test(u) ? 'آيفون' : /Android/.test(u) ? (/Mobile/.test(u) ? 'جوال أندرويد' : 'تابلت أندرويد') : /Windows/.test(u) ? 'كمبيوتر ويندوز' : /Mac/.test(u) ? 'ماك' : /CrOS/.test(u) ? 'كروم بوك' : 'جهاز'; };
+function touchDevice(info = {}) { store?.touchDevice?.({ kind: deviceKind(), ...info, ...(store.googleUser?.() ? { email: store.googleUser().email } : {}) }).catch(e => console.warn(e)); }
 
 function render(force = false) {
   syncLeagues();
@@ -531,7 +565,7 @@ function loginView() {
     if (typed.length >= 4) return;
     typed += n; drawPin();
     if (typed.length === 4) {
-      if (typed === String(picked.pin)) setTimeout(() => { setSession({ id: picked.id }); render(true); }, 150);
+      if (typed === String(picked.pin)) setTimeout(() => { if (picked.role === 'parent' && store.mode === 'cloud') return googleGate(app, picked, () => { setSession({ id: picked.id }); render(true); }, drawPeople); setSession({ id: picked.id }); render(true); }, 150);
       else { $('.pin-dots').classList.add('shake'); setTimeout(() => { typed = ''; drawPin(); }, 450); }
     }
   };
@@ -539,6 +573,50 @@ function loginView() {
   return { update() { if (!picked) drawPeople(); } };
 }
 function logout() { setSession(null); render(true); }
+
+// الوالدين يدخلون بحساب Google (مرة وحدة على كل جهاز). أول مرة ينربط الحساب باسم الأب أو الأم، وبعدها لازم نفس الحساب
+function googleGate(app, parent, ok, back) {
+  const check = g => {
+    if (!g) return false;
+    if (parent.googleEmail && parent.googleEmail.toLowerCase() !== (g.email || '').toLowerCase()) { toast(`هذا مو حساب ${parent.name}. ادخل بالحساب المربوط`); return false; }
+    if (!parent.googleEmail) saveFresh(c => { const m = c.members.find(x => x.id === parent.id); if (m) m.googleEmail = g.email; });
+    return true;
+  };
+  if (check(store.googleUser())) return ok();
+  app.innerHTML = `${banners()}<div class="wrap"><div class="card" style="text-align:center">
+    <div style="font-size:48px">🔐</div><h2>تأكيد إنك ${esc(parent.name)}</h2>
+    <p class="muted">لحماية لوحة الوالدين، ادخل بحساب Google مرة وحدة على هالجهاز.${parent.googleEmail ? `<br><small>الحساب المربوط: ${esc(parent.googleEmail)}</small>` : ''}</p>
+    <button class="btn blue block" id="gIn"><b>G</b>  الدخول بحساب Google</button>
+    <button class="btn ghost block" id="gBack" style="margin-top:8px">رجوع</button></div></div>`;
+  $('#gBack').onclick = back;
+  $('#gIn').onclick = async () => {
+    try { const g = await store.signInGoogle(); if (check(g)) ok(); }
+    catch (e) { console.warn(e); toast(e.code === 'auth/popup-closed-by-user' ? 'انلغى الدخول' : e.code === 'auth/operation-not-allowed' ? 'دخول Google مو مفعّل في Firebase' : 'ما قدرنا ندخل، حاول مرة ثانية'); }
+  };
+}
+
+// الأجهزة المربوطة: الوالدين يشوفونها ويفصلون أي جهاز بضغطة (مثلًا جوال ضاع أو تبدّل)
+function devicesCard(el) {
+  let list = [], armed = null;
+  const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - t) / 60000); return m < 2 ? 'الحين' : m < 60 ? `قبل ${m} دقيقة` : m < 1440 ? `قبل ${Math.round(m / 60)} ساعة` : `قبل ${Math.round(m / 1440)} يوم`; };
+  const ROLE = { parent: '👨‍👩‍👦', kid: '🧒', display: '📺' };
+  const draw = () => {
+    const me = store.deviceId?.();
+    el.innerHTML = `<div class="card"><h3 style="margin-top:0">📱 الأجهزة المربوطة</h3>
+      <p class="small muted" style="margin-top:0">لو ضاع جوال أو تبدّل، افصله من هنا وما عاد يقدر يدخل.</p>
+      ${list.sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0)).map(d => `<div class="dev-row">
+        <span class="dev-ic">${ROLE[d.role] || '📱'}</span>
+        <span class="grow"><b>${esc(d.name || 'جهاز')}${d.id === me ? ' <small class="me-chip">هذا الجهاز</small>' : ''}</b><small class="muted">${esc(d.kind || '')}${d.email ? ' · ' + esc(d.email) : ''} · ${ago(d.lastSeen || d.joinedAt)}</small></span>
+        ${d.id === me ? '' : `<button class="btn ${armed === d.id ? 'red' : 'ghost'} sm" data-devrm="${esc(d.id)}">${armed === d.id ? 'متأكد؟' : 'فصل'}</button>`}</div>`).join('') || '<p class="small muted">...</p>'}</div>`;
+    $$('[data-devrm]', el).forEach(b => b.onclick = () => {
+      if (armed !== b.dataset.devrm) { armed = b.dataset.devrm; return draw(); }
+      armed = null; store.removeDevice(b.dataset.devrm).then(() => toast('انفصل الجهاز ✅')).catch(fail);
+    });
+  };
+  const un = store.watchDevices?.(d => { list = d; draw(); });
+  draw();
+  return () => un?.();
+}
 
 // ---------- محرر المشاريع (للطفل لنفسه، وللوالدين للكل) ----------
 function projectsEditor(el, memberId, editorId) {
@@ -753,7 +831,7 @@ function rewardsTab(el) {
       <div class="card"><h3 style="margin-top:0">🎁 برنامج المكافآت</h3>
         <p class="small muted" style="margin-top:0">كله اختياري: اختاروا من الأمثلة أو اكتبوا مكافأتكم. المكافأة امتياز للفائز (يختار، يجرب، ينكرم). يستحقها اللي يوصل ${badgeCfg().good}٪ من هدف الفترة.</p>
         <div class="seg">${Object.keys(RP).map(p => `<button class="${s.period === p ? 'on' : ''}" data-rpd="${p}">${RP_ICON[p]} ${RP[p]}</button>`).join('')}</div>
-        <div class="rw-plan">${list.length ? list.map((x, i) => `<div class="rw-item"><div class="row"><b class="grow">${esc(x.icon || '🎁')} ${esc(x.name)}</b><button class="icon-btn" data-rdel="${i}">✕</button></div>
+        <div class="rw-plan">${list.length ? list.map((x, i) => `<div class="rw-item"><div class="row"><input class="t icon" data-ricon="${i}" value="${esc(x.icon || '🎁')}"><input class="t grow" data-rname="${i}" value="${esc(x.name)}"><button class="icon-btn" data-rdel="${i}">✕</button></div>
           <div class="kidpick small"><button class="${!x.kids?.length ? 'on' : ''}" data-rall="${i}">الكل</button>${ks.map(k => `<button class="${x.kids?.includes(k.id) ? 'on' : ''}" data-rkid="${i}|${esc(k.id)}">${esc(k.avatar)} ${esc(k.name)}</button>`).join('')}</div></div>`).join('') : `<p class="small muted">ما في مكافآت لـ${RP[s.period]} للحين.</p>`}</div>
         <label class="f">✏️ اكتب مكافأة من عندكم</label>
         <div class="row"><input class="t icon" id="rwIcon" value="🎁"><input class="t grow" id="rwName" placeholder="مثال: يختار وجهة طلعة الجمعة"><button class="btn green sm" id="rwAdd">إضافة</button></div></div>
@@ -770,6 +848,8 @@ function rewardsTab(el) {
     $$('[data-rpd]', el).forEach(b => b.onclick = () => { s.period = b.dataset.rpd; draw(); });
     $$('[data-rage]', el).forEach(b => b.onclick = () => { s.age = b.dataset.rage || null; draw(); });
     $$('[data-rdel]', el).forEach(b => b.onclick = () => setPlan(p => p[s.period].splice(+b.dataset.rdel, 1)));
+    $$('[data-rname]', el).forEach(i => i.onchange = () => { const v = i.value.trim(); if (v) setPlan(p => { p[s.period][+i.dataset.rname].name = v; }); });
+    $$('[data-ricon]', el).forEach(i => i.onchange = () => setPlan(p => { p[s.period][+i.dataset.ricon].icon = i.value.trim() || '🎁'; }));
     $$('[data-rall]', el).forEach(b => b.onclick = () => setPlan(p => { p[s.period][+b.dataset.rall].kids = []; }));
     $$('[data-rkid]', el).forEach(b => b.onclick = () => { const [i, id] = b.dataset.rkid.split('|'); setPlan(p => { const x = p[s.period][+i]; const cur = new Set(x.kids || []); cur.has(id) ? cur.delete(id) : cur.add(id); x.kids = cur.size === ks.length ? [] : [...cur]; }); });
     $$('[data-rlib]', el).forEach(b => b.onclick = () => {
@@ -799,7 +879,9 @@ function rewardsTab(el) {
 
 // ---------- الدوري بين العوائل ----------
 // ولي أمر يسوي دوري ويرسل الرمز، وولي أمر العائلة الثانية يقبل. تنتشر النسب والأوسمة بس (بدون بنود أو تفاصيل أو صور)
-const LG = { small: 'الصغار', mid: 'الوسط', big: 'الكبار' };
+const LG_DEF = { small: 'الصغار', mid: 'الوسط', big: 'الكبار' };
+const LG = LG_DEF;
+const lgName = (lid, g) => state.leagues[lid]?.groupNames?.[g] || LG_DEF[g];
 const LG_ICON = { small: '🧸', mid: '⚽', big: '🎓' };
 const leagueGroup = k => { const a = kidAge(k); return k.leagueGroup || (!a ? 'mid' : a < 8 ? 'small' : a < 13 ? 'mid' : 'big'); };
 const myLeagues = () => (state.config?.leagues || []);
@@ -844,7 +926,7 @@ function leagueBoard(lid) {
   const groups = {};
   fams.forEach(f => f.kids.forEach(k => (groups[k.group] = groups[k.group] || []).push(k)));
   Object.values(groups).forEach(g => g.sort((a, b) => b.pct - a.pct));
-  return { name: L.name, fams: fams.sort((a, b) => b.avg - a.avg), groups };
+  return { name: L.name, lid, fams: fams.sort((a, b) => b.avg - a.avg), groups };
 }
 const MEDAL = ['🥇', '🥈', '🥉'];
 function leagueRows(list, meId) {
@@ -863,14 +945,14 @@ function leagueCard(k) {
     const msg = i === 0 && list[0].pct > 0 ? '👑 أنت متصدر فئتك! حافظ عليها' : above ? `💪 باقي ${Math.max(1, above.pct - list[i].pct)}٪ وتلحق ${above.name}` : '🚀 يلا! كل إنجاز يرفع نسبتك';
     return `<div class="card league"><h3 style="margin-top:0">🤝 ${esc(b.name)}</h3>
       <div class="lg-fams">${b.fams.map(f => `<div class="${f.mine ? 'mine' : ''}"><b>${esc(f.title)}</b><span class="bdg-bar"><span style="width:${f.avg}%"></span><em>${f.avg}%</em></span></div>`).join('')}</div>
-      <div class="lg-gtitle">${LG_ICON[g]} فئة ${LG[g]}</div>${leagueRows(list, k.id)}
+      <div class="lg-gtitle">${LG_ICON[g]} فئة ${esc(lgName(l.lid, g))}</div>${leagueRows(list, k.id)}
       <div class="lg-msg">${msg}</div></div>`;
   }).join('');
   return out;
 }
 
 function leagueTab(el, me) {
-  ui.lg = ui.lg || { name: 'دوري العائلة', code: ui.leagueCode || '', peek: null, armed: null };
+  ui.lg = ui.lg || { name: 'دوري ' + (state.config.title || 'العائلة'), code: ui.leagueCode || '', peek: null, armed: null };
   const s = ui.lg;
   const draw = () => {
     const ls = myLeagues();
@@ -880,8 +962,13 @@ function leagueTab(el, me) {
         <div class="row"><button class="btn green grow" id="lgAccept">✅ قبول</button><button class="btn ghost" id="lgNo">لا، شكرًا</button></div></div>` : ''}
       <div class="card"><h3 style="margin-top:0">🤝 التنافس مع العوائل</h3>
         <p class="small muted" style="margin-top:0">نافسوا بيت عمّو أو خالة بالنسب (عشان يكون عادل حتى لو البنود تختلف). كل فئة عمرية مع بعض. أي عائلة تقدر تطلع متى ما بغت.</p>
-        ${ls.length ? ls.map(l => { const b = leagueBoard(l.lid); return `<div class="lg-item"><div class="row"><b class="grow">🏆 ${esc(l.name)}</b>${l.code ? `<span class="code-chip">${esc(l.code)}</span>` : ''}</div>
+        ${ls.length ? ls.map(l => { const b = leagueBoard(l.lid); return `<div class="lg-item"><div class="row"><b class="grow">🏆 ${esc(state.leagues[l.lid]?.name || l.name)}</b>${l.code ? `<span class="code-chip">${esc(l.code)}</span>` : ''}</div>
           <div class="small muted">${b ? b.fams.map(f => esc(f.title)).join(' · ') : '...'}${b && b.fams.length < 2 ? ' · بانتظار عائلة تقبل الدعوة ⏳' : ''}</div>
+          <details class="lg-edit"><summary>✏️ تعديل الاسم والفئات</summary>
+            <label class="f">اسم الدوري</label><input class="t" data-lgname="${esc(l.lid)}" value="${esc(state.leagues[l.lid]?.name || l.name)}">
+            <div class="lg-gnames">${Object.keys(LG_DEF).map(g => `<label>${LG_ICON[g]}<input class="t" data-lggn="${esc(l.lid)}|${g}" value="${esc(lgName(l.lid, g))}"></label>`).join('')}</div>
+            <button class="btn green sm" data-lgsave="${esc(l.lid)}" style="margin-top:6px">حفظ</button>
+            <div class="small muted">الاسم يتغير عند كل العوائل اللي في الدوري.</div></details>
           <div class="row" style="margin-top:6px">${l.code ? `<button class="btn blue sm" data-lgshare="${esc(l.lid)}">📤 أرسل الدعوة</button>` : ''}<button class="btn ghost sm" data-lgleave="${esc(l.lid)}">${s.armed === l.lid ? 'متأكد؟ اضغط مرة ثانية' : 'الخروج من الدوري'}</button></div></div>`; }).join('') : '<p class="small muted">ما دخلتوا أي دوري للحين.</p>'}</div>
       <div class="card"><h3 style="margin-top:0">➕ سوّ دوري وادعُ عائلة</h3>
         <div class="row"><input class="t grow" id="lgName" value="${esc(s.name)}"><button class="btn green sm" id="lgCreate">إنشاء</button></div>
@@ -910,7 +997,12 @@ function leagueTab(el, me) {
       };
       $('#lgNo', el).onclick = () => { s.peek = null; s.code = ''; ui.leagueCode = null; draw(); };
     }
-    $$('[data-lgshare]', el).forEach(b => b.onclick = () => { const l = myLeagues().find(x => x.lid === b.dataset.lgshare); shareLeague(l.code, l.name); });
+    $$('[data-lgsave]', el).forEach(b => b.onclick = async () => {
+      const lid = b.dataset.lgsave; const name = $(`[data-lgname="${lid}"]`, el).value.trim(); if (!name) return toast('اكتب اسم الدوري');
+      const groupNames = {}; $$(`[data-lggn^="${lid}|"]`, el).forEach(i => { const g = i.dataset.lggn.split('|')[1]; const v = i.value.trim(); if (v && v !== LG_DEF[g]) groupNames[g] = v; });
+      try { await store.renameLeague(lid, name, groupNames); await saveFresh(c => { const x = (c.leagues || []).find(y => y.lid === lid); if (x) x.name = name; }); toast('انحفظ ✅'); draw(); } catch (e) { console.warn(e); toast('ما قدرنا، تأكد من النت'); }
+    });
+    $$('[data-lgshare]', el).forEach(b => b.onclick = () => { const l = myLeagues().find(x => x.lid === b.dataset.lgshare); shareLeague(l.code, state.leagues[l.lid]?.name || l.name); });
     $$('[data-lgleave]', el).forEach(b => b.onclick = async () => {
       const lid = b.dataset.lgleave; if (s.armed !== lid) { s.armed = lid; return draw(); }
       s.armed = null; try { await store.leaveLeague(lid); } catch (e) { console.warn(e); }
@@ -1399,7 +1491,7 @@ function settingsTab(el) {
   d.rewards = { week: '', month: '', year: '', ...(d.rewards || {}) };
   d.values = d.values || [...DEFAULT_VALUES];
   d.levels = levels().map(l => ({ ...l }));
-  let openCat = null; let leaveArmed = false;
+  let openCat = null; let leaveArmed = false; let stopDev = null;
   // هل البند يطلع لهالولد؟ (بالاسم، أو حسب العمر، أو للكل)
   const effOn = (it, k) => { const g = ageGroup(kidAge(k)); return it.kids?.length ? it.kids.includes(k.id) : ageMatch(it.ages, g); };
   const draw = () => {
@@ -1467,6 +1559,7 @@ function settingsTab(el) {
       <div class="card" style="margin-top:14px"><h3 style="margin-top:0">📺 رابط شاشة العرض</h3>
         <input class="t" readonly value="${esc(displayUrl)}" id="durl" style="direction:ltr">
         <div class="row" style="margin-top:8px"><button class="btn blue sm" id="copy">نسخ الرابط</button><button class="btn ghost sm" id="backup">تنزيل نسخة احتياطية</button></div></div>
+      <div id="devices"></div>
       <div class="card"><h3 style="margin-top:0">📱 هذا الجهاز</h3><p class="small muted" style="margin-top:0">تفصل هالجهاز عن العائلة (البيانات تظل محفوظة، وترجع بالرمز).</p>
         <button class="btn ghost sm" id="leave">فصل هذا الجهاز</button></div>`;
     $$('[data-m]', el).forEach(i => i.oninput = () => { const k = i.dataset.k; const v = i.value.replace(/\D/g, ''); d.members[i.dataset.m][k] = k === 'pin' ? v : k === 'age' ? (Number(v) || null) : i.value; if (k === 'birth') d.members[i.dataset.m].age = kidAge({ birth: i.value }); });
@@ -1510,6 +1603,7 @@ function settingsTab(el) {
     $$('[data-sc]', el).forEach(b => b.onclick = () => { d.settings.scoring = b.dataset.sc; draw(); });
     $$('[data-rp]', el).forEach(b => b.onclick = () => { d.settings.remindedPct = +b.dataset.rp; draw(); });
     $$('[data-pd]', el).forEach(b => b.onclick = () => { d.settings.period = b.dataset.pd; draw(); });
+    stopDev?.(); stopDev = devicesCard($('#devices', el));
     $('#leave', el).onclick = () => { if (leaveArmed) leaveFamily(); else { leaveArmed = true; $('#leave', el).textContent = 'متأكد؟ اضغط مرة ثانية'; } };
     $('#st', el).onchange = e => (d.settings.speakTime = e.target.value || '19:30');
     $('#so', el).onchange = e => (d.settings.speakOn = e.target.checked);
@@ -1608,7 +1702,9 @@ function displayView() {
 
   // المشاهد تتبدل: السباق (الأساسي)، المجالات، المشاريع، وأول يوم في الأسبوع: بطل الأسبوع الماضي
   const fixed = location.hash.split('/')[1];
-  const SCENES = { main: { label: P() === 'day' ? '🏆 أبطال اليوم' : '🏆 أبطال الأسبوع', ms: 45000 }, projects: { label: '🎯 مشاريعنا لهالسنة', ms: 15000 }, champ: { label: '🏆 بطل الأسبوع الماضي', ms: 12000 }, league: { label: '🤝 دوري العوائل', ms: 25000 } };
+  touchDevice({ role: 'display', name: '📺 شاشة العرض' });
+  const lgTitle = () => { const l = myLeagues().find(x => (leagueBoard(x.lid)?.fams.length || 0) > 1); return '🤝 ' + (l ? (state.leagues[l.lid]?.name || l.name) : 'دوري العوائل'); };
+  const SCENES = { main: { label: P() === 'day' ? '🏆 أبطال اليوم' : '🏆 أبطال الأسبوع', ms: 45000 }, projects: { label: '🎯 مشاريعنا لهالسنة', ms: 15000 }, champ: { label: '🏆 بطل الأسبوع الماضي', ms: 12000 }, league: { get label() { return lgTitle(); }, ms: 25000 } };
   const sceneList = () => {
     const l = ['main', 'projects'];
     if (myLeagues().some(x => (leagueBoard(x.lid)?.fams.length || 0) > 1)) l.push('league');
@@ -1685,7 +1781,7 @@ function displayView() {
     const l = myLeagues().find(x => (leagueBoard(x.lid)?.fams.length || 0) > 1); if (!l) return drawMain();
     const b = leagueBoard(l.lid); const gs = Object.keys(LG).filter(g => b.groups[g]?.length);
     return `<div class="dl-wrap"><div class="dl-fams">${b.fams.map((f, i) => `<div class="dl-fam ${f.mine ? 'mine' : ''}"><div class="dl-ft">${i === 0 && f.avg > 0 ? '👑 ' : ''}${esc(f.title)}</div><div class="dl-fbar"><span style="width:${f.avg}%"></span></div><b>${f.avg}%</b></div>`).join('')}</div>
-      <div class="dl-groups" style="grid-template-columns:repeat(${gs.length}, minmax(0,1fr))">${gs.map(g => `<div class="dl-group"><h3>${LG_ICON[g]} ${LG[g]}</h3>${b.groups[g].map((k, i) => { const own = k.mine && member(k.id); return `<div class="dl-kid ${k.mine ? 'mine' : ''}">
+      <div class="dl-groups" style="grid-template-columns:repeat(${gs.length}, minmax(0,1fr))">${gs.map(g => `<div class="dl-group"><h3>${LG_ICON[g]} ${esc(lgName(l.lid, g))}</h3>${b.groups[g].map((k, i) => { const own = k.mine && member(k.id); return `<div class="dl-kid ${k.mine ? 'mine' : ''}">
         <span class="dl-medal">${k.pct > 0 && i < 3 ? MEDAL[i] : ''}</span>${own ? faceHtml(own, 0, 'dl-av') : `<span class="dl-av emo">${esc(k.avatar)}</span>`}
         <span class="dl-name"><b>${esc(k.name)}</b><small>${esc(k.fam)}</small></span>
         <span class="dl-bar"><span style="width:${k.pct}%;background:${esc(k.color || '#ffb648')}"></span></span><b class="dl-pct">${k.pct}%</b>${k.streak ? `<span class="flame">🔥${k.streak}</span>` : ''}</div>`; }).join('')}</div>`).join('')}</div></div>`;

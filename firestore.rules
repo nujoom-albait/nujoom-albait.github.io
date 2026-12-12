@@ -27,6 +27,9 @@ service cloud.firestore {
         // الجهاز ينضم بنفسه إذا عنده الرمز الصحيح (أو هو اللي أنشأ العائلة)
         allow create: if request.auth != null && request.auth.uid == uid
           && (fam(fid).createdBy == uid || request.resource.data.code == fam(fid).joinCode);
+        // الجهاز يحدث اسمه وآخر ظهور، والوالدين يفصلون أي جهاز
+        allow update: if request.auth != null && request.auth.uid == uid && isMember(fid)
+          && request.resource.data.code == resource.data.code;
         allow delete: if request.auth != null && (request.auth.uid == uid || isMember(fid));
         allow read: if isMember(fid);
       }
@@ -51,14 +54,19 @@ service cloud.firestore {
         && request.resource.data.members == [request.resource.data.createdBy]
         && request.resource.data.code is string;
       allow update: if isMember(request.resource.data.by)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'by', 'lastCode'])
+        && (
+          // تعديل الاسم وأسماء الفئات من أي عائلة مشتركة
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'groupNames', 'by'])
+            && request.resource.data.by in resource.data.members && request.resource.data.name is string)
+          ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'by', 'lastCode'])
         && (
           // انضمام برمز الدعوة
           (request.resource.data.members.toSet() == resource.data.members.toSet().union([request.resource.data.by].toSet())
             && get(/databases/$(db)/documents/leagueCodes/$(request.resource.data.lastCode)).data.lid == lid)
           // خروج
           || request.resource.data.members.toSet() == resource.data.members.toSet().difference([request.resource.data.by].toSet())
-        );
+        ));
       allow delete: if false;
       match /scores/{fid} {
         allow read: if request.auth != null;
