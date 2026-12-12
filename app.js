@@ -1,8 +1,10 @@
 // نجوم البيت: شاشة تحفيز العائلة
 // صفحة وحدة فيها: شاشة الدخول، لوحة الأبناء، لوحة الوالدين، وشاشة العرض (#display) للعرض فقط
 
+import { TEMPLATES, AGE_GROUPS, ageGroup, THEMES, themeFor } from './templates.js';
+
 const FIREBASE_VERSION = '11.0.2';
-const LS = { session: 'nj_session', cfg: 'nj_demo_config', snapshot: 'nj_last_snapshot' };
+const LS = { session: 'nj_session', cfg: 'nj_demo_config', snapshot: 'nj_last_snapshot', family: 'nj_family' };
 const COLS = ['entries', 'projects'];
 
 const AVATARS = ['🦁', '🐯', '🐼', '🦊', '🐸', '🐵', '🦄', '🐧', '🐨', '🐰', '🐻', '🐙', '🦖', '🐬', '🦋', '🐱', '🐶', '🚀', '⚽', '🌟', '👨', '👩', '🧔', '🧕'];
@@ -52,15 +54,23 @@ const members = () => state.config?.members || [];
 const kids = () => members().filter(m => m.role === 'kid');
 const parents = () => members().filter(m => m.role === 'parent');
 const member = id => members().find(m => m.id === id);
-const itemsFor = (c, kidId) => (c.items || []).filter(it => !it.kids?.length || it.kids.includes(kidId));
+// البند يطلع للولد إذا انختار له بالاسم، أو إذا يناسب فئته العمرية، أو إذا للكل
+function itemsFor(c, kidId) {
+  const k = member(kidId); const g = ageGroup(Number(k?.age));
+  return (c.items || []).filter(it => it.kids?.length ? it.kids.includes(kidId) : it.ages?.length ? (!g || it.ages.includes(g)) : true);
+}
 const cat = id => (state.config?.categories || []).find(c => c.id === id) || { id, name: 'أخرى', icon: '⭐' };
-const settings = () => ({ weekStart: 5, maxPoints: 10, weeklyTarget: 400, ...(state.config?.settings || {}) });
+const settings = () => ({ weekStart: 5, maxPoints: 10, weeklyTarget: 400, period: 'week', scoring: 'self', ...(state.config?.settings || {}) });
+// فترة المنافسة: أسبوعية أو يومية
+const P = () => (settings().period === 'day' ? 'day' : 'week');
+const PL = () => (P() === 'day' ? 'اليوم' : 'هالأسبوع');
 const levels = () => [...(state.config?.levels || DEFAULT_LEVELS)].sort((a, b) => b.min - a.min);
 const levelFor = n => levels().find(l => n >= l.min) || levels()[levels().length - 1];
 
 function periodStart(kind, now = new Date()) {
   const d = new Date(now); d.setHours(0, 0, 0, 0);
-  if (kind === 'week') d.setDate(d.getDate() - ((d.getDay() - settings().weekStart + 7) % 7));
+  if (kind === 'day') { /* بداية اليوم */ }
+  else if (kind === 'week') d.setDate(d.getDate() - ((d.getDay() - settings().weekStart + 7) % 7));
   else if (kind === 'month') d.setDate(1);
   else if (kind === 'year') d.setMonth(0, 1);
   return d.getTime();
@@ -78,7 +88,7 @@ function totals(kidId, kind) {
   }
   return { pts, pending, byCat };
 }
-const weekPct = kidId => clamp(totals(kidId, 'week').pts / Math.max(1, settings().weeklyTarget), 0, 1);
+const weekPct = kidId => clamp(totals(kidId, P()).pts / Math.max(1, settings().weeklyTarget), 0, 1);
 const sortedEntries = () => [...state.entries].sort((a, b) => b.createdAt - a.createdAt);
 const projectsOf = id => state.projects.filter(p => p.memberId === id).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
 function projectPct(p) {
@@ -108,7 +118,11 @@ function localStore() {
   window.addEventListener('storage', e => { if (e.key === LS.cfg || COLS.some(c => e.key === key(c))) emit(); });
   return {
     mode: 'demo',
+    familyId: () => 'demo',
     subscribe(handlers) { h = handlers; setTimeout(emit, 0); },
+    async createFamily(c) { write(LS.cfg, { ...c, joinCode: 'DEMO' }); emit(); return 'demo'; },
+    async joinFamily() { throw new Error('demo'); },
+    leave() { [LS.cfg, ...COLS.map(key)].forEach(k => localStorage.removeItem(k)); },
     async saveConfig(c) { write(LS.cfg, c); emit(); },
     async add(c, d) { const l = read(key(c), []); l.push({ ...d, id: uid('x') }); write(key(c), l); emit(); },
     async update(c, id, p) { write(key(c), read(key(c), []).map(x => (x.id === id ? { ...x, ...p } : x))); emit(); },
@@ -116,7 +130,11 @@ function localStore() {
   };
 }
 
-// ---------- التخزين: Firebase (مشترك بين كل الأجهزة، ويشتغل بدون نت ويزامن بعدين) ----------
+// ---------- التخزين: Firebase (لكل عائلة مساحتها المقفولة، ويشتغل بدون نت ويزامن بعدين) ----------
+// families/{fid}: إعدادات العائلة + رمز الانضمام. families/{fid}/devices/{uid}: الأجهزة المنضمة.
+// families/{fid}/entries و projects: النقاط والمشاريع. joinCodes/{code}: يدل على العائلة من الرمز.
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const newCode = () => Array.from(crypto.getRandomValues(new Uint32Array(6)), n => CODE_CHARS[n % CODE_CHARS.length]).join('');
 async function firebaseStore(cfg) {
   const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/`;
   const [A, Au, F] = await Promise.all([import(base + 'firebase-app.js'), import(base + 'firebase-auth.js'), import(base + 'firebase-firestore.js')]);
@@ -129,24 +147,59 @@ async function firebaseStore(cfg) {
     const t = setTimeout(res, 8000);
     const un = Au.onAuthStateChanged(auth, u => {
       if (u) { clearTimeout(t); un(); res(); }
-      else Au.signInAnonymously(auth).catch(err => { console.warn(err); if (navigator.onLine) toast('تعذّر الدخول لقاعدة البيانات: ' + (err.code || '')); });
+      else Au.signInAnonymously(auth).catch(err => { console.warn(err); if (navigator.onLine) toast('تعذّر الاتصال: ' + (err.code || '')); });
     });
   });
-  const cfgRef = F.doc(db, 'family', 'config');
-  // الكتابة ما ننتظرها: لو ما في نت تنحفظ في الجهاز وتتزامن أول ما يرجع
+  const fid = () => localStorage.getItem(LS.family);
+  const fam = (...p) => F.doc(db, 'families', fid(), ...p);
+  const col = c => F.collection(db, 'families', fid(), c);
   const bg = p => { p.catch(fail); };
+  const unsubs = [];
   return {
     mode: 'cloud',
-    subscribe(h) {
-      F.onSnapshot(cfgRef, { includeMetadataChanges: true }, s => h.config(s.exists() ? s.data() : null, s.metadata.fromCache), err => { console.error(err); toast('تعذّر قراءة الإعدادات: ' + err.code); });
-      const since = periodStart('year') - 8 * 86400000;
-      F.onSnapshot(F.query(F.collection(db, 'entries'), F.where('createdAt', '>=', since)), s => h.col('entries', s.docs.map(d => ({ ...d.data(), id: d.id }))), err => console.error(err));
-      F.onSnapshot(F.collection(db, 'projects'), s => h.col('projects', s.docs.map(d => ({ ...d.data(), id: d.id }))), err => console.error(err));
+    familyId: fid,
+    async createFamily(config) {
+      if (!auth.currentUser) throw new Error('auth');
+      const uidNow = auth.currentUser.uid;
+      for (let tries = 0; tries < 5; tries++) {
+        const code = newCode();
+        if ((await F.getDoc(F.doc(db, 'joinCodes', code))).exists()) continue;
+        const ref = F.doc(F.collection(db, 'families'));
+        await F.setDoc(ref, { ...config, joinCode: code, createdBy: uidNow, createdAt: Date.now() });
+        await F.setDoc(F.doc(db, 'families', ref.id, 'devices', uidNow), { code, joinedAt: Date.now() });
+        await F.setDoc(F.doc(db, 'joinCodes', code), { fid: ref.id });
+        localStorage.setItem(LS.family, ref.id);
+        return ref.id;
+      }
+      throw new Error('code');
     },
-    async saveConfig(c) { bg(F.setDoc(cfgRef, c)); },
-    async add(c, d) { bg(F.setDoc(F.doc(F.collection(db, c)), d)); },
-    async update(c, id, p) { bg(F.updateDoc(F.doc(db, c, id), p)); },
-    async remove(c, id) { bg(F.deleteDoc(F.doc(db, c, id))); },
+    async joinFamily(code) {
+      if (!auth.currentUser) throw new Error('auth');
+      const snap = await F.getDoc(F.doc(db, 'joinCodes', code));
+      if (!snap.exists()) throw new Error('notfound');
+      const id = snap.data().fid;
+      await F.setDoc(F.doc(db, 'families', id, 'devices', auth.currentUser.uid), { code, joinedAt: Date.now() });
+      localStorage.setItem(LS.family, id);
+      return id;
+    },
+    leave() {
+      const id = fid(); unsubs.splice(0).forEach(u => u());
+      if (id && auth.currentUser) F.deleteDoc(F.doc(db, 'families', id, 'devices', auth.currentUser.uid)).catch(() => {});
+      localStorage.removeItem(LS.family);
+    },
+    subscribe(h) {
+      unsubs.splice(0).forEach(u => u());
+      if (!fid()) return;
+      const lost = err => { console.error(err); if (err.code === 'permission-denied') h.lost?.(); };
+      unsubs.push(F.onSnapshot(fam(), { includeMetadataChanges: true }, s => h.config(s.exists() ? s.data() : null, s.metadata.fromCache), lost));
+      const since = periodStart('year') - 8 * 86400000;
+      unsubs.push(F.onSnapshot(F.query(col('entries'), F.where('createdAt', '>=', since)), s => h.col('entries', s.docs.map(d => ({ ...d.data(), id: d.id }))), lost));
+      unsubs.push(F.onSnapshot(col('projects'), s => h.col('projects', s.docs.map(d => ({ ...d.data(), id: d.id }))), lost));
+    },
+    async saveConfig(c) { bg(F.setDoc(fam(), c, { merge: true })); },
+    async add(c, d) { bg(F.setDoc(F.doc(col(c)), d)); },
+    async update(c, id, p) { bg(F.updateDoc(F.doc(col(c), id), p)); },
+    async remove(c, id) { bg(F.deleteDoc(F.doc(col(c), id))); },
   };
 }
 
@@ -158,12 +211,14 @@ async function start() {
   window.addEventListener('online', () => { state.online = true; render(); });
   window.addEventListener('offline', () => { state.online = false; render(); });
   window.addEventListener('hashchange', () => render(true));
-  // البنود التفصيلية: كل مجال فيه بنود، وكل بند يحدد لأي ولد (حسب العمر)
+  // رابط الدعوة: ?join=CODE
+  const j = new URLSearchParams(location.search).get('join');
+  if (j) { ui.joinCode = j.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); history.replaceState(null, '', location.pathname + location.hash); }
 
   // نعرض آخر نسخة محفوظة على طول (عشان الشاشة تفتح بسرعة حتى بدون نت)
   try {
     const snap = JSON.parse(localStorage.getItem(LS.snapshot));
-    if (snap?.config && window.FIREBASE_CONFIG) { Object.assign(state, { config: snap.config, entries: snap.entries || [], projects: snap.projects || [], configKnown: true }); }
+    if (snap?.config && window.FIREBASE_CONFIG && snap.fid && snap.fid === localStorage.getItem(LS.family)) { Object.assign(state, { config: snap.config, entries: snap.entries || [], projects: snap.projects || [], configKnown: true }); }
   } catch {}
 
   try {
@@ -174,16 +229,31 @@ async function start() {
     $('#app').innerHTML = `<div class="loading"><div><div class="spinner">📡</div><p>ما قدرنا نتصل. تأكد من الإنترنت وحدّث الصفحة.</p></div></div>`;
     return;
   }
-
+  connect();
+}
+// نربط الجهاز ببيانات العائلة (بعد التشغيل، أو بعد إنشاء عائلة أو الانضمام لها)
+function connect() {
+  Object.assign(state, { config: state.config, loaded: {} });
+  if (store.mode === 'cloud' && !store.familyId()) { state.configKnown = true; state.config = null; render(true); return; }
   store.subscribe({
-    config(cfg, fromCache) { if (cfg || !fromCache) { state.config = cfg; state.configKnown = true; } saveSnapshot(); render(); },
+    config(cfg, fromCache) {
+      if (cfg || !fromCache) { state.config = cfg; state.configKnown = true; }
+      if (!cfg && !fromCache && store.mode === 'cloud') { leaveFamily(); return; }
+      saveSnapshot(); render();
+    },
     col(name, docs) { state[name] = docs; state.loaded[name] = true; saveSnapshot(); render(); },
+    lost() { toast('هذا الجهاز ما عاد مربوط بالعائلة'); leaveFamily(); },
   });
+  render(true);
+}
+function leaveFamily() {
+  store.leave(); setSession(null); localStorage.removeItem(LS.snapshot);
+  Object.assign(state, { config: null, entries: [], projects: [], loaded: {}, configKnown: true });
   render(true);
 }
 function saveSnapshot() {
   if (store?.mode !== 'cloud' || !state.config) return;
-  try { localStorage.setItem(LS.snapshot, JSON.stringify({ config: state.config, entries: state.entries, projects: state.projects })); } catch {}
+  try { localStorage.setItem(LS.snapshot, JSON.stringify({ fid: store.familyId(), config: state.config, entries: state.entries, projects: state.projects })); } catch {}
 }
 
 function session() { try { return JSON.parse(localStorage.getItem(LS.session)); } catch { return null; } }
@@ -193,7 +263,8 @@ function render(force = false) {
   const route = location.hash.replace('#', '');
   let name;
   if (!state.configKnown) name = 'loading';
-  else if (!state.config) name = 'setup';
+  else if (ui.created) name = 'created';
+  else if (!state.config) name = ui.creating ? 'setup' : 'welcome';
   else if (route.startsWith('display')) name = 'display';
   else {
     const s = session(); const m = s && member(s.id);
@@ -202,8 +273,16 @@ function render(force = false) {
   document.body.classList.toggle('display-mode', name === 'display');
   if (!force && view && view.name === name) { view.update?.(); return; }
   view?.destroy?.();
-  view = { loading: loadingView, setup: setupView, display: displayView, login: loginView, kid: kidView, parent: parentView }[name]();
+  view = { loading: loadingView, welcome: welcomeView, setup: setupView, created: createdView, display: displayView, login: loginView, kid: kidView, parent: parentView }[name]();
   view.name = name;
+}
+
+const inviteLink = code => `${location.origin}${location.pathname}?join=${encodeURIComponent(code)}`;
+async function shareInvite(code) {
+  const url = inviteLink(code);
+  const text = `انضم لعائلتنا في نجوم البيت ⭐ الرمز: ${code}`;
+  if (navigator.share) { try { await navigator.share({ title: 'نجوم البيت', text, url }); return; } catch {} }
+  navigator.clipboard?.writeText(`${text}\n${url}`).then(() => toast('انسخ الرابط ✅'), () => toast(url, 6000));
 }
 
 function banners() {
@@ -224,53 +303,148 @@ function loadingView() {
   return {};
 }
 
-// ---------- الإعداد لأول مرة ----------
-function setupView() {
-  const d = { parents: [{ name: 'بابا', pin: '', avatar: '👨' }, { name: 'ماما', pin: '', avatar: '👩' }], kids: [{ name: 'ليث', pin: '', avatar: '🦁' }, { name: 'أحمد', pin: '', avatar: '🐯' }, { name: 'يوسف', pin: '', avatar: '🐼' }] };
+// ---------- الترحيب: عائلة جديدة أو انضمام برمز ----------
+function welcomeView() {
   const app = $('#app');
+  const demo = store.mode === 'demo';
+  let joining = !!ui.joinCode, busy = false;
   const draw = () => {
     app.innerHTML = `${banners()}<div class="wrap">
-      <div class="hero"><div class="logo">⭐</div><h1>نجوم البيت</h1><p class="muted">خلنا نجهز العائلة. تقدر تعدل كل شيء بعدين من الإعدادات (الصور، القيم، المجالات).</p></div>
-      <div class="card"><h3>👨‍👩 الوالدين</h3>
-        ${d.parents.map((p, i) => `<div class="member-row">${avatarSel(p.avatar, `data-g="parents" data-i="${i}" data-k="avatar"`)}
-          <input class="t" placeholder="الاسم" value="${esc(p.name)}" data-g="parents" data-i="${i}" data-k="name">
-          <input class="t" placeholder="رمز ٤ أرقام" inputmode="numeric" maxlength="4" value="${esc(p.pin)}" data-g="parents" data-i="${i}" data-k="pin"><span></span></div>`).join('')}
-      </div>
-      <div class="card"><h3>🧒 الأبناء</h3>
-        ${d.kids.map((p, i) => `<div class="member-row">${avatarSel(p.avatar, `data-g="kids" data-i="${i}" data-k="avatar"`)}
-          <input class="t" placeholder="الاسم" value="${esc(p.name)}" data-g="kids" data-i="${i}" data-k="name">
-          <input class="t" placeholder="رمز ٤ أرقام" inputmode="numeric" maxlength="4" value="${esc(p.pin)}" data-g="kids" data-i="${i}" data-k="pin">
-          <button class="x" data-del="${i}">✕</button></div>`).join('')}
-        <button class="btn ghost sm" id="addKid">＋ إضافة ابن/بنت</button>
-      </div>
-      <p class="muted small">الرمز (PIN) يمنع الأبناء يعتمدون نقاطهم بأنفسهم 😄 رمز الأبناء اختياري.</p>
-      <button class="btn green block" id="save">يلا نبدأ 🚀</button>
+      <div class="hero"><div class="logo bounce">⭐</div><h1>نجوم البيت</h1>
+        <p class="muted">شاشة تحفيز للعائلة: الأبناء يسجلون إنجازاتهم، الوالدين يعتمدون، والشاشة في البيت تحتفل فيهم 🎉</p></div>
+      ${joining ? `<div class="card">
+          <h3 style="margin-top:0">🔑 الانضمام لعائلة</h3>
+          <p class="small muted" style="margin-top:0">اكتب رمز العائلة (تلقاه عند ولي الأمر في الإعدادات)</p>
+          <input class="t code-in" id="code" maxlength="6" placeholder="ABC123" value="${esc(ui.joinCode || '')}" autocomplete="off" autocapitalize="characters">
+          <button class="btn green block" id="join" style="margin-top:12px" ${busy ? 'disabled' : ''}>${busy ? 'لحظة…' : 'انضمام'}</button>
+          <button class="btn ghost block" id="back" style="margin-top:10px">رجوع</button></div>`
+      : `<button class="btn green block big-choice" id="new"><span>✨</span>أسوي عائلة جديدة<small>لولي الأمر: تجهزها في دقيقتين</small></button>
+         ${demo ? '' : `<button class="btn blue block big-choice" id="have"><span>🔑</span>عندي رمز عائلة<small>لجوال الابن أو الأم، أو شاشة البيت</small></button>`}`}
     </div>`;
-    $$('[data-g]', app).forEach(el => el.addEventListener('input', () => { d[el.dataset.g][el.dataset.i][el.dataset.k] = el.dataset.k === 'pin' ? el.value.replace(/\D/g, '') : el.value; }));
-    $$('[data-del]', app).forEach(b => b.onclick = () => { d.kids.splice(+b.dataset.del, 1); draw(); });
-    $('#addKid').onclick = () => { d.kids.push({ name: '', pin: '', avatar: AVATARS[d.kids.length % 16] }); draw(); };
-    $('#save').onclick = () => {
-      const ps = d.parents.filter(p => p.name.trim()); const ks = d.kids.filter(k => k.name.trim());
-      if (!ps.length) return toast('اكتب اسم واحد من الوالدين على الأقل');
-      if (ps.some(p => !/^\d{4}$/.test(p.pin))) return toast('رمز الوالدين لازم يكون ٤ أرقام');
-      if (!ks.length) return toast('أضف ابن أو بنت واحد على الأقل');
-      if (ks.some(k => k.pin && !/^\d{4}$/.test(k.pin))) return toast('رمز الأبناء ٤ أرقام (أو خله فاضي)');
-      store.saveConfig({
+    if (joining) {
+      const inp = $('#code');
+      inp.oninput = () => { inp.value = inp.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); ui.joinCode = inp.value; };
+      $('#back').onclick = () => { joining = false; draw(); };
+      $('#join').onclick = async () => {
+        const code = (ui.joinCode || '').trim();
+        if (code.length !== 6) return toast('الرمز ٦ حروف وأرقام');
+        busy = true; draw();
+        try { await store.joinFamily(code); ui.joinCode = null; toast('أهلًا فيك 🎉'); connect(); }
+        catch (e) { busy = false; draw(); toast(e.message === 'notfound' ? 'الرمز غلط، تأكد منه' : 'ما قدرنا ننضم، تأكد من الإنترنت'); }
+      };
+    } else {
+      $('#new').onclick = () => { ui.creating = true; render(true); };
+      $('#have') && ($('#have').onclick = () => { joining = true; draw(); });
+    }
+  };
+  draw();
+  return {};
+}
+
+// ---------- معالج الإعداد (خطوات بسيطة) ----------
+function setupView() {
+  const app = $('#app');
+  const w = ui.wiz = ui.wiz || {
+    step: 0, title: '',
+    parents: [{ name: 'بابا', pin: '', avatar: '👨' }, { name: 'ماما', pin: '', avatar: '👩' }],
+    kids: [{ name: '', age: '', avatar: '🦁', photo: '' }],
+    template: 'nujoom', scoring: 'self', period: 'week',
+  };
+  let busy = false;
+  const steps = ['العائلة', 'الأبناء', 'المساحات', 'التقييم'];
+  const draw = () => {
+    const head = `<div class="wiz-steps">${steps.map((t, i) => `<span class="${i === w.step ? 'on' : i < w.step ? 'done' : ''}">${i < w.step ? '✓' : i + 1}<b>${t}</b></span>`).join('')}</div>`;
+    let body = '';
+    if (w.step === 0) body = `<div class="card"><h3 style="margin-top:0">👨‍👩‍👧 عائلتكم</h3>
+      <label class="f">اسم العائلة (يطلع على الشاشة)</label><input class="t" id="title" placeholder="مثال: عائلة أبو ليث" value="${esc(w.title)}">
+      <label class="f">الوالدين</label>
+      ${w.parents.map((p, i) => `<div class="member-row">${avatarSel(p.avatar, `data-g="parents" data-i="${i}" data-k="avatar"`)}
+        <input class="t" placeholder="الاسم" value="${esc(p.name)}" data-g="parents" data-i="${i}" data-k="name">
+        <input class="t" placeholder="رمز سري" inputmode="numeric" maxlength="4" value="${esc(p.pin)}" data-g="parents" data-i="${i}" data-k="pin"><span></span></div>`).join('')}
+      <p class="small muted">🔒 الرمز السري (٤ أرقام) يمنع الأبناء يعتمدون نقاطهم بأنفسهم. اتركه فاضي للي ما يبي يستخدم الصفحة.</p></div>`;
+    if (w.step === 1) body = `<div class="card"><h3 style="margin-top:0">🧒 الأبناء</h3>
+      <p class="small muted" style="margin-top:0">العمر يساعدنا نعطي كل واحد البنود اللي تناسبه. الصورة اختيارية وتقدر تضيفها بعدين.</p>
+      ${w.kids.map((k, i) => `<div class="kid-row">
+        <label class="ph big">${safeImg(k.photo) ? `<img src="${safeImg(k.photo)}" alt="">` : `<span class="emo">${esc(k.avatar)}</span>`}<input type="file" accept="image/*" hidden data-kphoto="${i}"></label>
+        <div class="grow"><input class="t" placeholder="الاسم" value="${esc(k.name)}" data-g="kids" data-i="${i}" data-k="name">
+          <div class="row" style="margin-top:6px"><input class="t" style="width:90px" placeholder="العمر" inputmode="numeric" maxlength="2" value="${esc(k.age)}" data-g="kids" data-i="${i}" data-k="age">${avatarSel(k.avatar, `data-g="kids" data-i="${i}" data-k="avatar" style="width:80px"`)}
+          ${w.kids.length > 1 ? `<button class="x" style="width:40px" data-del="${i}">✕</button>` : ''}</div></div></div>`).join('')}
+      <button class="btn ghost sm" id="addKid">＋ إضافة ابن أو بنت</button></div>`;
+    if (w.step === 2) body = `<div class="card"><h3 style="margin-top:0">🗂 مساحات التقييم</h3><p class="small muted" style="margin-top:0">اختار قالب تبدأ فيه، وتقدر تضيف وتعدل وتحذف أي مساحة أو بند بعدين.</p>
+      ${Object.entries(TEMPLATES).map(([id, t]) => `<button class="choice ${w.template === id ? 'on' : ''}" data-tpl="${id}"><b>${esc(t.label)}</b><span>${esc(t.desc)}</span>
+        ${t.categories.length > 1 ? `<span class="tpl-icons">${t.categories.map(c => esc(c.icon)).join(' ')}</span>` : ''}</button>`).join('')}</div>`;
+    if (w.step === 3) body = `<div class="card"><h3 style="margin-top:0">⭐ طريقة التقييم</h3>
+      <button class="choice ${w.scoring === 'self' ? 'on' : ''}" data-sc="self"><b>الابن يسجل، والوالدين يعتمدون</b><span>الابن يسجل اللي سواه من جواله، وأنتم تعتمدون بضغطة</span></button>
+      <button class="choice ${w.scoring === 'parent' ? 'on' : ''}" data-sc="parent"><b>الوالدين يعطون النقاط</b><span>أنتم تسجلون، والأبناء يتابعون ويقدرون يرسلون "شيء أفتخر فيه" بس</span></button>
+      <div class="howto"><b>كيف تنحسب النقاط؟</b> كل بند له نقاط. لما تعتمد تختار:<br>🌟 <b>بادر بنفسه</b> = النقاط كاملة · 👍 <b>بعد التذكير</b> = نصها · <b>ما سواه</b> = صفر (ما يطلع لأحد)</div>
+      <label class="f">المنافسة</label>
+      <div class="seg"><button class="${w.period === 'week' ? 'on' : ''}" data-pd="week">أسبوعية</button><button class="${w.period === 'day' ? 'on' : ''}" data-pd="day">يومية</button></div></div>`;
+    app.innerHTML = `${banners()}<div class="wrap"><div class="top"><h1>تجهيز العائلة</h1><button class="icon-btn" id="cancel">إلغاء</button></div>${head}${body}
+      <div class="row wiz-nav">${w.step > 0 ? '<button class="btn ghost" id="prev">السابق</button>' : ''}<button class="btn green grow" id="next" ${busy ? 'disabled' : ''}>${w.step < steps.length - 1 ? 'التالي ←' : busy ? 'لحظة…' : 'جاهزين! 🚀'}</button></div></div>`;
+    $$('[data-g]', app).forEach(el => el.addEventListener('input', () => { const k = el.dataset.k; w[el.dataset.g][el.dataset.i][k] = k === 'pin' || k === 'age' ? el.value.replace(/\D/g, '') : el.value; if (k === 'avatar') draw(); }));
+    $('#title') && ($('#title').oninput = e => (w.title = e.target.value));
+    $$('[data-del]', app).forEach(b => b.onclick = () => { w.kids.splice(+b.dataset.del, 1); draw(); });
+    $('#addKid') && ($('#addKid').onclick = () => { w.kids.push({ name: '', age: '', avatar: AVATARS[w.kids.length % 16], photo: '' }); draw(); });
+    $$('[data-kphoto]', app).forEach(i => i.onchange = async () => { const f = i.files[0]; if (!f) return; try { w.kids[i.dataset.kphoto].photo = await resizeImage(f); draw(); } catch { toast('ما قدرنا نقرأ الصورة'); } });
+    $$('[data-tpl]', app).forEach(b => b.onclick = () => { w.template = b.dataset.tpl; draw(); });
+    $$('[data-sc]', app).forEach(b => b.onclick = () => { w.scoring = b.dataset.sc; draw(); });
+    $$('[data-pd]', app).forEach(b => b.onclick = () => { w.period = b.dataset.pd; draw(); });
+    $('#cancel').onclick = () => { ui.creating = false; ui.wiz = null; render(true); };
+    $('#prev') && ($('#prev').onclick = () => { w.step--; draw(); });
+    $('#next').onclick = async () => {
+      if (w.step === 0) {
+        const ps = w.parents.filter(p => p.name.trim());
+        if (!ps.length) return toast('اكتب اسم واحد من الوالدين على الأقل');
+        if (!ps.some(p => /^\d{4}$/.test(p.pin))) return toast('حط رمز سري (٤ أرقام) لواحد من الوالدين على الأقل');
+        if (ps.some(p => p.pin && !/^\d{4}$/.test(p.pin))) return toast('الرمز السري ٤ أرقام');
+      }
+      if (w.step === 1 && !w.kids.some(k => k.name.trim())) return toast('اكتب اسم ابن أو بنت واحد على الأقل');
+      if (w.step < steps.length - 1) { w.step++; draw(); window.scrollTo(0, 0); return; }
+      busy = true; draw();
+      const t = TEMPLATES[w.template];
+      const config = {
+        title: w.title.trim(),
         members: [
-          ...ps.map((p, i) => ({ id: uid('p'), role: 'parent', name: p.name.trim(), pin: p.pin, avatar: p.avatar, color: ['#e67e22', '#ff6fb5'][i % 2] })),
-          ...ks.map((k, i) => ({ id: uid('k'), role: 'kid', name: k.name.trim(), pin: k.pin, avatar: k.avatar, color: COLORS[i % COLORS.length] })),
+          ...w.parents.filter(p => p.name.trim() && p.pin).map((p, i) => ({ id: uid('p'), role: 'parent', name: p.name.trim(), pin: p.pin, avatar: p.avatar, color: ['#e67e22', '#ff6fb5', '#1abc9c'][i % 3] })),
+          ...w.kids.filter(k => k.name.trim()).map((k, i) => ({ id: uid('k'), role: 'kid', name: k.name.trim(), age: Number(k.age) || null, pin: '', avatar: k.avatar, color: COLORS[i % COLORS.length], ...(safeImg(k.photo) ? { photo: k.photo } : {}) })),
         ],
-        categories: DEFAULT_CATEGORIES,
-        values: DEFAULT_VALUES,
-        settings: { weekStart: 5, maxPoints: 10, weeklyTarget: 400 },
+        categories: t.categories.map(c => ({ ...c, items: c.items.map(x => JSON.parse(JSON.stringify({ ...x, id: uid('i') }))) })),
+        values: t.values,
+        settings: { weekStart: 5, maxPoints: 10, weeklyTarget: w.period === 'day' ? Math.round(t.target / 6) : t.target, period: w.period, scoring: w.scoring, remindedPct: 50, defaultPts: 5 },
         levels: DEFAULT_LEVELS,
         rewards: { week: '', month: '', year: '' },
-        createdAt: Date.now(),
-      }).then(() => toast('تم! 🎉'));
+        template: w.template,
+      };
+      try {
+        await store.createFamily(config);
+        ui.created = store.mode === 'cloud' ? '…' : 'DEMO'; ui.creating = false; ui.wiz = null;
+        connect();
+      } catch (e) { console.error(e); busy = false; draw(); toast('ما قدرنا نحفظ، تأكد من الإنترنت وحاول مرة ثانية'); }
     };
   };
   draw();
   return {};
+}
+
+// ---------- تم الإنشاء: الرمز وخطوات ربط الأجهزة ----------
+function createdView() {
+  const app = $('#app');
+  const code = state.config?.joinCode || ui.created;
+  const demo = store.mode === 'demo';
+  app.innerHTML = `<div class="wrap"><div class="hero"><div class="logo bounce">🎉</div><h1>عائلتكم جاهزة!</h1></div>
+    ${demo ? '' : `<div class="card" style="text-align:center"><div class="muted">رمز العائلة</div><div class="code-big">${esc(code)}</div>
+      <p class="small muted">بهذا الرمز تنضم جوالات الأبناء والأم وشاشة البيت. تلقاه دايمًا في الإعدادات.</p>
+      <button class="btn blue block" id="share">📤 أرسل رابط الانضمام</button></div>`}
+    <div class="card"><h3 style="margin-top:0">الخطوات الجاية</h3>
+      <ol class="steps-list">
+        ${demo ? '' : '<li>افتح الرابط في جوال كل ابن واختار اسمه.</li>'}
+        <li>على شاشة البيت: افتح الصفحة واضغط <b>📺 شاشة العرض</b>.</li>
+        <li>من الإعدادات: أضف صور الأبناء، وعدّل البنود والمكافآت براحتك.</li>
+      </ol></div>
+    <button class="btn green block" id="go">ابدأ ←</button></div>`;
+  $('#share') && ($('#share').onclick = () => shareInvite(code));
+  $('#go').onclick = () => { ui.created = null; render(true); };
+  return { update() { const c = state.config?.joinCode; const el = $('.code-big'); if (c && el && el.textContent !== c) el.textContent = c; } };
 }
 
 // ---------- الدخول ----------
@@ -370,107 +544,177 @@ function projectsEditor(el, memberId, editorId) {
 }
 
 // ---------- لوحة الأبناء ----------
+// النقاط: كل بند له نقاط. "بادرت بنفسي" = كاملة، "بعد التذكير" = جزء منها (من الإعدادات)
+const basePts = it => Number(it?.pts) || settings().defaultPts || 5;
+const levelPts = (base, level) => (level === 'init' ? base : level === 'reminded' ? Math.max(1, Math.round(base * (settings().remindedPct ?? 50) / 100)) : 0);
+// "شيء أفتخر فيه" لما ياخذ النقاط كاملة: يصير نجمة فخر، وياخذ زيادة، ويحتفلون فيه بالجوال والشاشة
+const proudBonus = base => Math.max(1, Math.round(base * (settings().proudBonusPct ?? 50) / 100));
+const PRAISES = ['فخورين فيك 💛', 'ما شاء الله عليك!', 'هذا اللي نبيه منك 🌟', 'الله يحفظك يا بطل', 'رفعت راسنا 👑'];
+const LEVELS = { init: { icon: '🌟', label: 'بادر بنفسه', kid: 'من نفسي (بادرت)' }, reminded: { icon: '👍', label: 'بعد التذكير', kid: 'بعد ما ذكروني' } };
+
 function kidView() {
   const app = $('#app');
   const me = () => member(session().id);
   const m = me();
-  ui.kidCat = null; ui.kidStars = 0;
+  const f = { cat: null, item: null, proud: false, level: null };
   app.innerHTML = `<div id="bn"></div><div class="wrap">
-    <div class="top"><h1>هلا يا ${esc(m.name)} 👋</h1><button class="icon-btn" id="out">خروج</button></div>
+    ${session().asParent ? `<div class="as-parent">👀 تشوف صفحة ${esc(m.name)} كأنك هو <button id="backParent">↩︎ رجوع للوالدين</button></div>` : ''}
+    <div class="top"><h1>هلا يا ${esc(m.name)} 👋</h1><button class="icon-btn" id="themeBtn">🎨 الثيم</button>${session().asParent ? '' : '<button class="icon-btn" id="out">خروج</button>'}</div>
     <div id="hero"></div>
+    <div id="themePick" hidden></div>
     <div class="seg" style="margin-bottom:14px"><button data-kt="log">⭐ إنجازاتي</button><button data-kt="goals">🎯 أهدافي</button></div>
     <div id="pane-log">
-      <div class="card">
-        <h3 style="margin-top:0">سجّل إنجاز ✨</h3>
-        <div class="cats" id="cats"></div>
-        <div id="items"></div>
-        <label class="f">شنو سويت؟</label>
-        <textarea class="t" id="desc" placeholder="مثال: ساعدت أخوي في الواجب"></textarea>
-        <label class="f" style="text-align:center">كم تستاهل؟</label>
-        <div class="stars" id="stars"></div>
-        <div class="muted small" style="text-align:center;margin-bottom:10px">بابا أو ماما بيعتمدون التقييم</div>
-        <button class="btn green block" id="send">أرسل 🚀</button>
-      </div>
+      <button class="proud-btn" id="proudBtn"><span>🌟</span><b>سويت شيء أفتخر فيه!</b><small>اكتبه بكلامك، وبابا وماما يقيمونه</small></button>
+      <div class="card" id="formCard"></div>
+      <div id="wall"></div>
       <div class="card"><h3 style="margin-top:0">آخر إنجازاتي</h3><div id="list"></div></div>
     </div>
     <div id="pane-goals"></div>
   </div>`;
-  $('#out').onclick = logout;
+  if ($('#out')) $('#out').onclick = logout;
+  if ($('#backParent')) $('#backParent').onclick = () => { setSession({ id: session().asParent }); render(true); };
+  $('#themeBtn').onclick = () => { const el = $('#themePick'); el.hidden = !el.hidden; if (!el.hidden) drawThemePick(); };
+  const drawThemePick = () => {
+    const k = me(); const g = ageGroup(Number(k.age)); const cur = themeFor(k.theme, g).id;
+    const list = [...THEMES].sort((a, b) => (b.ages.includes(g) ? 1 : 0) - (a.ages.includes(g) ? 1 : 0));
+    $('#themePick').innerHTML = `<div class="card"><h3 style="margin-top:0">🎨 اختار جو صفحتك</h3>
+      <div class="themes">${list.map(t => `<button class="theme-tile ${cur === t.id && !k.themeColor && !k.themeBg ? 'on' : ''}" data-th="${t.id}" style="background:${t.bg}"><span>${t.runner}</span><b class="${t.dark ? 'lt' : ''}">${esc(t.name)}</b>${t.ages.includes(g) ? '<em>مقترح</em>' : ''}</button>`).join('')}</div>
+      <label class="f">أو خصّصه بنفسك</label>
+      <div class="row"><label class="ph">🎨 لون<input type="color" id="thColor" value="${esc(k.themeColor || '#4aa8ff')}" style="width:34px;height:28px;border:0;background:none"></label>
+        <label class="ph">🖼️ صورة خلفية<input type="file" accept="image/*" hidden id="thBg"></label>
+        ${k.themeColor || k.themeBg ? '<button class="btn ghost sm" id="thReset">إزالة التخصيص</button>' : ''}</div></div>`;
+    const saveMe = patch => { const c = JSON.parse(JSON.stringify(state.config)); const mm = c.members.find(x => x.id === k.id); Object.assign(mm, patch); Object.keys(patch).forEach(key => patch[key] === null && delete mm[key]); store.saveConfig(c).catch(fail); };
+    $$('[data-th]').forEach(b => b.onclick = () => { saveMe({ theme: b.dataset.th, themeColor: null, themeBg: null }); toast('حلو! 🎉'); setTimeout(drawThemePick, 100); });
+    $('#thColor').onchange = e => { saveMe({ themeColor: e.target.value }); setTimeout(drawThemePick, 100); };
+    $('#thBg').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { saveMe({ themeBg: await resizeImage(f, 640, true) }); setTimeout(drawThemePick, 100); } catch { toast('ما قدرنا نقرأ الصورة'); } };
+    if ($('#thReset')) $('#thReset').onclick = () => { saveMe({ themeColor: null, themeBg: null }); setTimeout(drawThemePick, 100); };
+  };
   const goals = projectsEditor($('#pane-goals'), m.id, m.id);
   const drawTab = () => {
     $$('[data-kt]').forEach(b => b.classList.toggle('on', b.dataset.kt === ui.kidTab));
     $('#pane-log').hidden = ui.kidTab !== 'log'; $('#pane-goals').hidden = ui.kidTab !== 'goals';
   };
   $$('[data-kt]').forEach(b => b.onclick = () => { ui.kidTab = b.dataset.kt; drawTab(); });
-  const drawCats = () => {
-    $('#cats').innerHTML = state.config.categories.map(c => `<button class="cat ${ui.kidCat === c.id ? 'sel' : ''}" data-c="${esc(c.id)}"><span class="ic">${esc(c.icon)}</span>${esc(c.name)}</button>`).join('');
-    $$('#cats .cat').forEach(b => b.onclick = () => { ui.kidCat = b.dataset.c; ui.kidItem = null; drawCats(); });
-    drawItems();
-  };
-  const drawItems = () => {
-    const c = ui.kidCat && cat(ui.kidCat); const its = c ? itemsFor(c, me().id) : [];
-    $('#items').innerHTML = its.length ? `<label class="f">اختار من القائمة (أو اكتب شيء ثاني)</label><div class="items">${its.map(it => `<button class="item ${ui.kidItem === it.id ? 'sel' : ''}" data-it="${esc(it.id)}">${esc(it.name)}${it.pts ? ` <small>⭐${it.pts}</small>` : ''}</button>`).join('')}</div>` : '';
-    $$('#items .item').forEach(b => b.onclick = () => {
-      const it = its.find(x => x.id === b.dataset.it);
-      if (ui.kidItem === it.id) { ui.kidItem = null; } else { ui.kidItem = it.id; $('#desc').value = it.name; if (it.pts) { ui.kidStars = Math.min(it.pts, settings().maxPoints); drawStars(); } }
-      drawItems();
+  $('#proudBtn').onclick = () => { f.proud = true; f.cat = null; f.item = null; drawForm(); $('#formCard').scrollIntoView({ behavior: 'smooth' }); };
+  const drawForm = () => {
+    const el = $('#formCard'); const parentMode = settings().scoring === 'parent';
+    if (f.proud) {
+      el.innerHTML = `<h3 style="margin-top:0">🌟 شيء أفتخر فيه</h3>
+        <label class="f">شنو سويت؟</label><textarea class="t" id="desc" placeholder="مثال: ساعدت جدتي توصل أغراضها للسيارة"></textarea>
+        <label class="f">في أي مساحة؟ (اختياري)</label>
+        <div class="cats small-cats">${state.config.categories.map(c => `<button class="cat ${f.cat === c.id ? 'sel' : ''}" data-c="${esc(c.id)}"><span class="ic">${esc(c.icon)}</span>${esc(c.name)}</button>`).join('')}</div>
+        <div class="row" style="margin-top:14px"><button class="btn ghost" id="cancelP">رجوع</button><button class="btn green grow" id="send">أرسل 🚀</button></div>`;
+      $$('[data-c]', el).forEach(b => b.onclick = () => { f.cat = f.cat === b.dataset.c ? null : b.dataset.c; const d = $('#desc').value; drawForm(); $('#desc').value = d; });
+      $('#cancelP').onclick = () => { f.proud = false; drawForm(); };
+      $('#send').onclick = () => {
+        const desc = $('#desc').value.trim(); if (!desc) return toast('اكتب شنو سويت');
+        store.add('entries', { kidId: me().id, catId: f.cat || state.config.categories[0]?.id, kind: 'proud', desc, base: settings().defaultPts || 5, selfLevel: 'init', score: null, status: 'pending', createdAt: Date.now(), createdBy: me().id }).catch(fail);
+        f.proud = false; f.cat = null; drawForm(); toast('🌟 حلو! انرسل لبابا وماما');
+      };
+      return;
+    }
+    if (parentMode) { el.innerHTML = `<div class="empty"><span class="ic">⭐</span>بابا وماما يسجلون نقاطك. ولو سويت شيء تفتخر فيه، اضغط الزر اللي فوق!</div>`; return; }
+    const c = f.cat && cat(f.cat); const its = c ? itemsFor(c, me().id) : [];
+    el.innerHTML = `<h3 style="margin-top:0">سجّل إنجاز ✨</h3>
+      <div class="cats">${state.config.categories.map(x => `<button class="cat ${f.cat === x.id ? 'sel' : ''}" data-c="${esc(x.id)}"><span class="ic">${esc(x.icon)}</span>${esc(x.name)}</button>`).join('')}</div>
+      ${c ? `<label class="f">شنو سويت؟</label>
+        ${its.length ? `<div class="items">${its.map(x => `<button class="item ${f.item === x.id ? 'sel' : ''}" data-it="${esc(x.id)}">${esc(x.name)} <small>⭐${basePts(x)}</small></button>`).join('')}</div>` : '<p class="small muted">ما في بنود هنا للحين. اضغط "سويت شيء أفتخر فيه" فوق.</p>'}` : ''}
+      ${f.item ? `<label class="f">كيف سويته؟</label>
+        <div class="lvl-pick">${Object.entries(LEVELS).map(([k, v]) => `<button class="${f.level === k ? 'on' : ''}" data-lv="${k}"><span>${v.icon}</span>${v.kid}<small>+${levelPts(basePts(its.find(x => x.id === f.item)), k)}</small></button>`).join('')}</div>
+        <button class="btn green block" id="send" style="margin-top:14px">أرسل 🚀</button>
+        <div class="muted small" style="text-align:center;margin-top:6px">بابا أو ماما بيعتمدون</div>` : ''}`;
+    $$('[data-c]', el).forEach(b => b.onclick = () => { f.cat = b.dataset.c; f.item = null; f.level = null; drawForm(); });
+    $$('[data-it]', el).forEach(b => b.onclick = () => { f.item = b.dataset.it; f.level = null; drawForm(); });
+    $$('[data-lv]', el).forEach(b => b.onclick = () => { f.level = b.dataset.lv; drawForm(); });
+    $('#send', el) && ($('#send', el).onclick = () => {
+      if (!f.level) return toast('اختار كيف سويته');
+      const x = its.find(i => i.id === f.item);
+      store.add('entries', { kidId: me().id, catId: f.cat, itemId: x.id, kind: 'item', desc: x.name, base: basePts(x), selfLevel: f.level, score: null, status: 'pending', createdAt: Date.now(), createdBy: me().id }).catch(fail);
+      f.cat = null; f.item = null; f.level = null; drawForm();
+      toast('انرسل! بانتظار اعتماد بابا أو ماما ⏳');
     });
-  };
-  const drawStars = () => {
-    const max = settings().maxPoints;
-    $('#stars').classList.toggle('many', max > 5);
-    $('#stars').innerHTML = Array.from({ length: max }, (_, i) => `<button class="${i < ui.kidStars ? 'on' : ''}" data-s="${i + 1}">⭐</button>`).join('');
-    $$('#stars button').forEach(b => b.onclick = () => { ui.kidStars = +b.dataset.s; drawStars(); });
-  };
-  $('#send').onclick = () => {
-    const desc = $('#desc').value.trim();
-    if (!ui.kidCat) return toast('اختار المجال');
-    if (!desc) return toast('اكتب شنو سويت');
-    if (!ui.kidStars) return toast('اختار كم نجمة تستاهل');
-    store.add('entries', { kidId: me().id, catId: ui.kidCat, itemId: ui.kidItem || null, desc, selfScore: ui.kidStars, score: null, status: 'pending', createdAt: Date.now(), createdBy: me().id }).catch(fail);
-    $('#desc').value = ''; ui.kidCat = null; ui.kidItem = null; ui.kidStars = 0; drawCats(); drawStars();
-    toast('انرسل! بانتظار اعتماد بابا أو ماما ⏳');
   };
   const update = () => {
     const k = me(); if (!k) return logout();
     $('#bn').innerHTML = banners();
-    const t = totals(k.id, 'week'); const pct = Math.round(weekPct(k.id) * 100); const lv = levelFor(t.pts);
-    $('#hero').innerHTML = `<div class="kid-hero" style="background:linear-gradient(135deg, ${esc(k.color)}, ${esc(k.color)}bb)">
-      ${face(k, 'av hero-av')}<div>نقاطك هالأسبوع</div><div class="big">${t.pts}</div>
-      <div class="hbar"><span style="width:${pct}%"></span></div>
-      <div style="font-weight:800">${esc(lv.icon)} ${esc(lv.label)} · ${pct}% من الهدف</div>
-      ${t.pending ? `<div class="small">⏳ ${t.pending} بانتظار الاعتماد</div>` : ''}</div>${nudge(k, t.pts)}`;
-    const mine = sortedEntries().filter(e => e.kidId === k.id).slice(0, 30);
+    const t = totals(k.id, P()); const pct = Math.round(weekPct(k.id) * 100); const lv = levelFor(P() === 'day' ? t.pts * 6 : t.pts);
+    $('#hero').innerHTML = themedHero(k, t, pct, lv) + nudge(k, t.pts);
+    const stars = sortedEntries().filter(e => e.kidId === k.id && e.star);
+    $('#wall').innerHTML = stars.length ? `<div class="card wall"><h3 style="margin-top:0">🌟 لوحة فخري</h3>${stars.slice(0, 8).map(e => `<div class="wall-item"><b>${esc(e.desc)}</b>${e.praise ? `<div>💬 ${esc(e.praise)} <small>${esc(e.praisedBy || '')}</small></div>` : ''}<span>+${e.score}</span></div>`).join('')}</div>` : '';
+    const seenKey = 'nj_seen_star_' + k.id; const seenStars = new Set(JSON.parse(localStorage.getItem(seenKey) || '[]'));
+    const fresh = stars.filter(e => !seenStars.has(e.id));
+    if (state.loaded.entries) {
+      const first = localStorage.getItem(seenKey) === null;
+      if (first || fresh.length) localStorage.setItem(seenKey, JSON.stringify(stars.map(e => e.id)));
+      if (!first && fresh.length) celebratePhone(fresh[0]);
+    }
+    const mine = sortedEntries().filter(e => e.kidId === k.id && e.status !== 'missed').slice(0, 30);
     $('#list').innerHTML = mine.length ? mine.map(e => entryRow(e)).join('') : `<div class="empty"><span class="ic">🌱</span>ما سجلت شيء للحين. يلا أول إنجاز!</div>`;
     goals.update();
   };
-  drawTab(); drawCats(); drawStars(); update();
+  drawTab(); drawForm(); update();
   return { update };
+}
+
+// واجهة الابن حسب الثيم: مضمار، واللاعب يتقدم فيه حسب نسبة الهدف
+function themedHero(k, t, pct, lv) {
+  const th = themeFor(k.theme, ageGroup(Number(k.age)));
+  const color = /^#[0-9a-f]{6}$/i.test(k.themeColor || '') ? k.themeColor : null;
+  const bgImg = safeImg(k.themeBg);
+  const bg = bgImg ? `linear-gradient(rgba(0,0,0,.35),rgba(0,0,0,.35)), url('${bgImg}') center/cover` : color ? `linear-gradient(160deg, ${color}, ${color}aa)` : th.bg;
+  const dark = th.dark || bgImg || color;
+  const deco = th.deco.concat(th.deco).map((d, i) => `<span style="top:${8 + (i * 37) % 60}%;left:${(i * 23 + 7) % 90}%;animation-delay:-${i * 0.7}s">${d}</span>`).join('');
+  const milestones = [25, 50, 75].map(m => `<i style="right:${m}%" class="${pct >= m ? 'hit' : ''}">${pct >= m ? '⭐' : '·'}</i>`).join('');
+  const g = ageGroup(Number(k.age)) || 'mid';
+  return `<div class="theme-hero age-${g} ${dark ? 'dark' : ''}" style="background:${bg}">
+    <div class="th-deco">${deco}</div>
+    <div class="th-top">${face(k, 'av hero-av')}<div><div class="th-label">نقاطك ${PL()}</div><div class="big">${t.pts}</div></div></div>
+    <div class="lane" style="--track:${color || th.track}">
+      <span class="finish">${th.finish}</span>${milestones}
+      <span class="runner m-${th.motion}" style="right:calc(5% + ${Math.min(pct, 100)}% * .8)">${th.runner}</span>
+    </div>
+    <div class="th-foot"><b>${esc(lv.icon)} ${esc(lv.label)}</b> · ${pct}% من الهدف ${pct >= 100 ? '🏆 وصلت!' : ''}</div>
+    ${t.pending ? `<div class="small" style="opacity:.9">⏳ ${t.pending} بانتظار الاعتماد</div>` : ''}
+  </div>`;
+}
+
+function celebratePhone(e) {
+  const box = $('#celebrate');
+  box.innerHTML = `<div class="msg"><div class="e">🌟</div><div class="t">نجمة فخر!</div><div class="s">${esc(e.desc)}</div>${e.praise ? `<div class="s praise-big">💬 ${esc(e.praise)}<br><small>${esc(e.praisedBy || '')}</small></div>` : ''}<div class="t" style="color:var(--accent-dark)">+${e.score}</div></div>`;
+  box.hidden = false; box.style.pointerEvents = 'auto';
+  confetti(50);
+  const close = () => { box.hidden = true; box.style.pointerEvents = ''; };
+  box.onclick = close; setTimeout(close, 7000);
+}
+function confetti(n = 40) {
+  for (let i = 0; i < n; i++) { const s = document.createElement('div'); s.className = 'confetti'; s.textContent = ['⭐', '🎉', '✨', '🌟', '🎈'][i % 5]; s.style.left = Math.random() * 100 + 'vw'; s.style.animationDuration = 2 + Math.random() * 2.5 + 's'; s.style.animationDelay = Math.random() * .8 + 's'; document.body.appendChild(s); setTimeout(() => s.remove(), 5500); }
 }
 
 // رسائل خاصة للولد في جواله فقط: تقدّم، صدارة، أو تشجيع لطيف (ما تظهر على الشاشة)
 function nudge(k, pts) {
   const b = weekBoard(); if (b.length < 2) return '';
   const rank = b.findIndex(x => x.k.id === k.id); const top = b[0].pts;
-  const key = 'nj_rank_' + k.id + '_' + periodStart('week'); const prev = +localStorage.getItem(key) || null;
+  const key = 'nj_rank_' + k.id + '_' + periodStart(P()); const prev = +localStorage.getItem(key) || null;
   localStorage.setItem(key, String(rank + 1));
   if (prev && rank + 1 < prev && pts > 0) toast(rank === 0 ? '🚀 صرت في الصدارة! ما شاء الله عليك' : '🚀 تقدمت! كمل يا بطل');
-  if (rank === 0 && pts > 0 && (b[1].pts < pts)) return `<div class="card nudge good">👑 أنت متصدر الأسبوع! حافظ على مكانك يا بطل</div>`;
+  if (rank === 0 && pts > 0 && (b[1].pts < pts)) return `<div class="card nudge good">👑 أنت المتصدر ${PL()}! حافظ على مكانك يا بطل</div>`;
   const gap = top - pts;
   if (gap > 0) return `<div class="card nudge">💪 باقي لك <b>${gap}</b> نقطة وتوصل للصدارة. كل عمل حلو اليوم يقربك!</div>`;
   return '';
 }
 
 function statusChip(e) {
-  if (e.status === 'pending') return `<span class="chip pending">⏳ بانتظار (${e.selfScore})</span>`;
-  if (e.status === 'rejected') return `<span class="chip rej">ما انحسب</span>`;
-  return `<span class="chip pos">⭐ +${Math.max(0, e.score)}</span>`;
+  if (e.status === 'pending') return `<span class="chip pending">⏳ بانتظار</span>`;
+  if (e.status === 'rejected' || e.status === 'missed') return `<span class="chip rej">ما انحسب</span>`;
+  if (e.star) return `<span class="chip star">🌟 نجمة فخر +${Math.max(0, e.score)}</span>`;
+  return `<span class="chip pos">${e.level === 'reminded' ? '👍' : '🌟'} +${Math.max(0, e.score)}</span>`;
 }
 function entryRow(e, opts = {}) {
   const c = cat(e.catId); const k = member(e.kidId);
-  return `<div class="entry"><div class="ic">${esc(c.icon)}</div><div class="body">
-    <div class="desc">${opts.showKid && k ? `${esc(k.avatar)} ${esc(k.name)}: ` : ''}${esc(e.desc || c.name)}</div>
+  return `<div class="entry ${e.star ? 'star' : ''}"><div class="ic">${e.star ? '🌟' : esc(c.icon)}</div><div class="body">
+    <div class="desc">${e.kind === 'proud' ? '🌟 ' : ''}${opts.showKid && k ? `${esc(k.avatar)} ${esc(k.name)}: ` : ''}${esc(e.desc || c.name)}</div>
     <div class="row small muted"><span>${esc(c.name)}</span><span>${fmtDate(e.createdAt, { weekday: 'short', day: 'numeric', month: 'short' })}</span>${statusChip(e)}</div>
+    ${e.star && e.praise ? `<div class="praise">💬 ${esc(e.praise)}${e.praisedBy ? ` <small>· ${esc(e.praisedBy)}</small>` : ''}</div>` : ''}
     </div>${opts.del ? `<button class="btn ${ui.confirmDel === e.id ? 'red' : 'ghost'} sm" data-del="${esc(e.id)}">${ui.confirmDel === e.id ? 'متأكد؟' : '🗑'}</button>` : ''}</div>`;
 }
 
@@ -480,9 +724,11 @@ function parentView() {
   const me = member(session().id);
   app.innerHTML = `<div id="bn"></div><div class="wrap">
     <div class="top"><h1>${esc(me.avatar)} ${esc(me.name)}</h1><a class="icon-btn" href="#display" style="text-decoration:none">📺 الشاشة</a><button class="icon-btn" id="out">خروج</button></div>
+    <div class="as-kid-row"><span>👀 افتح صفحة:</span>${kids().map(k => `<button data-askid="${esc(k.id)}">${esc(k.avatar)} ${esc(k.name)}</button>`).join('')}</div>
     <div id="tab"></div></div>
     <nav class="tabs" id="tabs"></nav>`;
   $('#out').onclick = logout;
+  $$('[data-askid]').forEach(b => b.onclick = () => { setSession({ id: b.dataset.askid, asParent: me.id }); ui.kidTab = 'log'; render(true); window.scrollTo(0, 0); });
   const tabs = [
     { id: 'approve', ic: '✅', label: 'الاعتماد' },
     { id: 'add', ic: '⭐', label: 'إضافة' },
@@ -512,31 +758,43 @@ function parentView() {
 }
 
 function approveTab(el, me) {
+  const base = {}; const praise = {};
   const update = () => {
     const pend = sortedEntries().filter(e => e.status === 'pending' && member(e.kidId));
-    const max = settings().maxPoints;
     if (!pend.length) { el.innerHTML = `<div class="card empty"><span class="ic">🎉</span>ما في شيء بانتظار الاعتماد</div>`; return; }
     el.innerHTML = pend.map(e => {
-      const k = member(e.kidId); const c = cat(e.catId);
-      const v = ui.adjust[e.id] ?? Math.min(e.selfScore, max);
-      return `<div class="card">
+      const k = member(e.kidId); const c = cat(e.catId); const b = base[e.id] ?? (Number(e.base) || settings().defaultPts || 5);
+      const said = e.kind === 'proud' ? '🌟 شيء يفتخر فيه' : e.selfLevel ? `يقول: ${LEVELS[e.selfLevel]?.icon} ${LEVELS[e.selfLevel]?.kid}` : '';
+      return `<div class="card appr ${e.kind === 'proud' ? 'proud' : ''}">
         <div class="row"><span style="font-size:34px">${esc(k.avatar)}</span><div class="grow"><b>${esc(k.name)}</b><div class="small muted">${esc(c.icon)} ${esc(c.name)} · ${fmtDate(e.createdAt, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</div></div></div>
-        <p style="font-weight:700;margin:10px 0">${esc(e.desc)}</p>
-        <div class="small muted">قيّم نفسه: ${e.selfScore} ⭐</div>
-        <label class="f">يستاهل كم؟</label>
-        <div class="pts">${Array.from({ length: max }, (_, i) => `<button class="${v === i + 1 ? 'on' : ''}" data-e="${esc(e.id)}" data-v="${i + 1}">${i + 1}</button>`).join('')}</div>
-        <div class="row" style="margin-top:12px"><button class="btn green grow" data-ok="${esc(e.id)}">اعتماد ${v} ⭐</button><button class="btn ghost" data-no="${esc(e.id)}">ما ينحسب</button></div>
-      </div>`;
+        <p style="font-weight:700;margin:10px 0 4px">${esc(e.desc)}</p>
+        ${said ? `<div class="small muted">${esc(said)}</div>` : ''}
+        <div class="stepper"><span>نقاط البند</span><button data-dec="${esc(e.id)}">−</button><b>${b}</b><button data-inc="${esc(e.id)}">+</button></div>
+        ${e.kind === 'proud' ? `<div class="praise-box"><label class="f">💬 كلمة له (تطلع له في جواله وعلى الشاشة)</label>
+          <div class="items">${PRAISES.map(t => `<button class="item" data-praise="${esc(e.id)}" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+          <input class="t" data-praisein="${esc(e.id)}" placeholder="أو اكتب كلمتك" value="${esc(praise[e.id] || '')}" style="margin-top:6px">
+          <div class="small muted" style="margin-top:4px">🌟 لو اخترت "بادر بنفسه" تصير نجمة فخر وياخذ +${proudBonus(b)} زيادة</div></div>` : ''}
+        <div class="lvl-pick three">
+          <button data-ok="${esc(e.id)}" data-lv="init"><span>🌟</span>بادر بنفسه<small>+${levelPts(b, 'init') + (e.kind === 'proud' ? proudBonus(b) : 0)}</small></button>
+          <button data-ok="${esc(e.id)}" data-lv="reminded"><span>👍</span>بعد التذكير<small>+${levelPts(b, 'reminded')}</small></button>
+          <button data-ok="${esc(e.id)}" data-lv="none" class="none"><span>⚪</span>ما ينحسب<small>0</small></button>
+        </div></div>`;
     }).join('');
-    $$('[data-v]', el).forEach(b => b.onclick = () => { ui.adjust[b.dataset.e] = +b.dataset.v; update(); });
-    $$('[data-ok]', el).forEach(b => b.onclick = () => {
-      const e = state.entries.find(x => x.id === b.dataset.ok); const v = ui.adjust[e.id] ?? Math.min(e.selfScore, max);
-      store.update('entries', e.id, { status: 'approved', score: v, approvedBy: me.id, approvedAt: Date.now() }).catch(fail);
-      toast(`تم اعتماد ${v} نقاط لـ${member(e.kidId).name} ⭐`);
+    $$('[data-dec],[data-inc]', el).forEach(btn => btn.onclick = () => {
+      const id = btn.dataset.dec || btn.dataset.inc; const e = state.entries.find(x => x.id === id);
+      const cur = base[id] ?? (Number(e.base) || settings().defaultPts || 5);
+      base[id] = clamp(cur + (btn.dataset.inc ? 1 : -1), 1, 50); update();
     });
-    $$('[data-no]', el).forEach(b => b.onclick = () => {
-      store.update('entries', b.dataset.no, { status: 'rejected', score: 0, approvedBy: me.id, approvedAt: Date.now() }).catch(fail);
-      toast('تم');
+    $$('[data-praise]', el).forEach(btn => btn.onclick = () => { praise[btn.dataset.praise] = btn.dataset.t; const i = $(`[data-praisein="${btn.dataset.praise}"]`, el); if (i) i.value = btn.dataset.t; });
+    $$('[data-praisein]', el).forEach(i => i.oninput = () => { praise[i.dataset.praisein] = i.value; });
+    $$('[data-ok]', el).forEach(btn => btn.onclick = () => {
+      const e = state.entries.find(x => x.id === btn.dataset.ok); const lv = btn.dataset.lv;
+      const b = base[e.id] ?? (Number(e.base) || settings().defaultPts || 5);
+      const star = e.kind === 'proud' && lv === 'init';
+      const score = levelPts(b, lv) + (star ? proudBonus(b) : 0);
+      const patch = lv === 'none' ? { status: 'rejected', score: 0, level: null } : { status: 'approved', score, base: b, level: lv, star, praise: (praise[e.id] || '').trim().slice(0, 140), praisedBy: me.name };
+      store.update('entries', e.id, { ...patch, approvedBy: me.id, approvedAt: Date.now() }).catch(fail);
+      toast(lv === 'none' ? 'تم' : star ? `🌟 نجمة فخر لـ${member(e.kidId).name}! +${score}` : `${LEVELS[lv].icon} +${score} لـ${member(e.kidId).name}`);
     });
   };
   update();
@@ -544,35 +802,46 @@ function approveTab(el, me) {
 }
 
 function addTab(el, me) {
-  const a = ui.add;
-  if (!a.cat) a.cat = state.config.categories[0]?.id;
+  const a = ui.add; a.item = a.item ?? null; a.free = a.free ?? false;
+  if (!a.cat || !state.config.categories.some(c => c.id === a.cat)) a.cat = state.config.categories[0]?.id;
   const draw = () => {
-    const max = settings().maxPoints; a.pts = Math.min(a.pts, max);
+    const c = cat(a.cat);
+    const its = (c.items || []).filter(x => !a.kids.length || a.kids.some(k => itemsFor(c, k).includes(x)));
+    const chosen = its.find(x => x.id === a.item);
+    const b = a.free ? (a.pts || settings().defaultPts || 5) : basePts(chosen);
     el.innerHTML = `<div class="card">
-      <p class="muted small" style="margin-top:0">شفت منهم شيء حلو؟ أعطه نقاط على طول ⭐</p>
+      <p class="muted small" style="margin-top:0">شفت منهم شيء حلو؟ سجله بضغطتين ⭐</p>
       <label class="f" style="margin-top:0">لمين؟</label>
       <div class="kidpick">${kids().map(k => `<button class="${a.kids.includes(k.id) ? 'on' : ''}" data-k="${esc(k.id)}">${esc(k.avatar)} ${esc(k.name)}</button>`).join('')}</div>
-      <label class="f">المجال</label>
-      <div class="cats">${state.config.categories.map(c => `<button class="cat ${a.cat === c.id ? 'sel' : ''}" data-c="${esc(c.id)}"><span class="ic">${esc(c.icon)}</span>${esc(c.name)}</button>`).join('')}</div>
-      <label class="f">النقاط</label>
-      <div class="pts">${Array.from({ length: max }, (_, i) => `<button class="${a.pts === i + 1 ? 'on' : ''}" data-p="${i + 1}">+${i + 1}</button>`).join('')}</div>
+      <label class="f">المساحة</label>
+      <div class="cats small-cats">${state.config.categories.map(x => `<button class="cat ${a.cat === x.id ? 'sel' : ''}" data-c="${esc(x.id)}"><span class="ic">${esc(x.icon)}</span>${esc(x.name)}</button>`).join('')}</div>
       <label class="f">شنو سوى؟</label>
-      <textarea class="t" id="note" placeholder="مثال: رتب غرفته بدون ما أحد يقول له">${esc(a.note)}</textarea>
-      <button class="btn green block" id="go" style="margin-top:14px">إضافة ${a.pts} نقاط ⭐</button>
+      <div class="items">${its.map(x => `<button class="item ${!a.free && a.item === x.id ? 'sel' : ''} ${x.initiative ? 'ini' : ''}" data-it="${esc(x.id)}">${esc(x.name)} <small>⭐${basePts(x)}</small></button>`).join('')}
+        <button class="item ${a.free ? 'sel' : ''}" data-free="1">✏️ شيء ثاني</button></div>
+      ${a.free ? `<textarea class="t" id="note" style="margin-top:8px" placeholder="اكتب شنو سوى">${esc(a.note)}</textarea>
+        <div class="stepper"><span>النقاط</span><button data-pd="-1">−</button><b>${b}</b><button data-pd="1">+</button></div>` : ''}
+      ${a.free || chosen ? `<div class="lvl-pick three" style="margin-top:12px">
+        <button data-go="init"><span>🌟</span>بادر بنفسه<small>+${levelPts(b, 'init')}</small></button>
+        <button data-go="reminded"><span>👍</span>بعد التذكير<small>+${levelPts(b, 'reminded')}</small></button>
+        <button data-go="missed" class="none"><span>⚪</span>ما سواه<small>0 · ما يطلع لأحد</small></button></div>` : ''}
     </div>`;
-    $('#note', el).oninput = e => (a.note = e.target.value);
-    $$('[data-k]', el).forEach(b => b.onclick = () => { a.kids = a.kids.includes(b.dataset.k) ? a.kids.filter(x => x !== b.dataset.k) : [...a.kids, b.dataset.k]; draw(); });
-    $$('[data-c]', el).forEach(b => b.onclick = () => { a.cat = b.dataset.c; draw(); });
-    $$('[data-p]', el).forEach(b => b.onclick = () => { a.pts = +b.dataset.p; draw(); });
-    $('#go', el).onclick = () => {
+    if ($('#note', el)) $('#note', el).oninput = e => (a.note = e.target.value);
+    $$('[data-k]', el).forEach(btn => btn.onclick = () => { a.kids = a.kids.includes(btn.dataset.k) ? a.kids.filter(x => x !== btn.dataset.k) : [...a.kids, btn.dataset.k]; draw(); });
+    $$('[data-c]', el).forEach(btn => btn.onclick = () => { a.cat = btn.dataset.c; a.item = null; a.free = false; draw(); });
+    $$('[data-it]', el).forEach(btn => btn.onclick = () => { a.item = btn.dataset.it; a.free = false; draw(); });
+    $('[data-free]', el).onclick = () => { a.free = true; a.item = null; draw(); };
+    $$('[data-pd]', el).forEach(btn => btn.onclick = () => { a.pts = clamp(b + Number(btn.dataset.pd), 1, 50); draw(); });
+    $$('[data-go]', el).forEach(btn => btn.onclick = () => {
       const ks = a.kids.filter(id => member(id));
       if (!ks.length) return toast('اختار واحد من الأبناء');
-      if (!a.cat) return toast('اختار المجال');
-      const now = Date.now();
-      ks.forEach(kidId => store.add('entries', { kidId, catId: a.cat, desc: a.note.trim(), selfScore: null, score: a.pts, status: 'approved', createdAt: now, createdBy: me.id, approvedBy: me.id, approvedAt: now }).catch(fail));
-      toast('⭐ تمت الإضافة');
-      a.note = ''; a.kids = []; draw();
-    };
+      const desc = a.free ? a.note.trim() : chosen.name;
+      if (!desc) return toast('اكتب شنو سوى');
+      const lv = btn.dataset.go; const now = Date.now();
+      ks.forEach(kidId => store.add('entries', { kidId, catId: a.cat, itemId: a.free ? null : chosen.id, kind: a.free ? 'free' : 'item', desc, base: b,
+        level: lv === 'missed' ? null : lv, score: levelPts(b, lv), status: lv === 'missed' ? 'missed' : 'approved', createdAt: now, createdBy: me.id, approvedBy: me.id, approvedAt: now }).catch(fail));
+      toast(lv === 'missed' ? 'انسجل (ما يطلع لأحد)' : `${LEVELS[lv].icon} تمت الإضافة`);
+      a.note = ''; a.item = null; a.free = false; draw();
+    });
   };
   draw();
   return {};
@@ -607,13 +876,14 @@ function historyTab(el) {
 }
 
 // يصغر الصورة قبل الحفظ (عشان تكون خفيفة)
-function resizeImage(file, size = 320) {
+function resizeImage(file, size = 320, keepRatio = false) {
   return new Promise((res, rej) => {
     const img = new Image(); const url = URL.createObjectURL(file);
     img.onload = () => {
-      const s = Math.min(img.width, img.height); const c = document.createElement('canvas'); c.width = c.height = size;
-      c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
-      URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.82));
+      const c = document.createElement('canvas');
+      if (keepRatio) { const r = Math.min(1, size / Math.max(img.width, img.height)); c.width = Math.round(img.width * r); c.height = Math.round(img.height * r); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); }
+      else { const s = Math.min(img.width, img.height); c.width = c.height = size; c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size); }
+      URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', keepRatio ? 0.7 : 0.82));
     };
     img.onerror = rej; img.src = url;
   });
@@ -625,12 +895,14 @@ function settingsTab(el) {
   d.rewards = { week: '', month: '', year: '', ...(d.rewards || {}) };
   d.values = d.values || [...DEFAULT_VALUES];
   d.levels = levels().map(l => ({ ...l }));
-  let openCat = null;
+  let openCat = null; let leaveArmed = false;
+  // هل البند يطلع لهالولد؟ (بالاسم، أو حسب العمر، أو للكل)
+  const effOn = (it, k) => { const g = ageGroup(Number(k.age)); return it.kids?.length ? it.kids.includes(k.id) : it.ages?.length ? (!g || it.ages.includes(g)) : true; };
   const draw = () => {
     const mRow = m => { const i = d.members.indexOf(m); const img = safeImg(m.photo); const happy = safeImg(m.photoHappy); return `<div class="mcard">
       <div class="member-row">${avatarSel(m.avatar, `data-m="${i}" data-k="avatar"`)}
       <input class="t" value="${esc(m.name)}" placeholder="الاسم" data-m="${i}" data-k="name">
-      <input class="t" value="${esc(m.pin)}" placeholder="الرمز" inputmode="numeric" maxlength="4" data-m="${i}" data-k="pin">
+      ${m.role === 'kid' ? `<input class="t" value="${esc(m.age || '')}" placeholder="العمر" inputmode="numeric" maxlength="2" data-m="${i}" data-k="age">` : `<input class="t" value="${esc(m.pin)}" placeholder="الرمز السري" inputmode="numeric" maxlength="4" data-m="${i}" data-k="pin">`}
       <button class="x" data-rm="${i}">✕</button></div>
       <div class="row photos">
         <label class="ph">${img ? `<img src="${img}" alt="">` : '📷'}<span>الصورة</span><input type="file" accept="image/*" hidden data-photo="${i}" data-k="photo"></label>
@@ -638,7 +910,20 @@ function settingsTab(el) {
         ${img || happy ? `<button class="btn ghost sm" data-clearph="${i}">إزالة الصور</button>` : ''}
       </div></div>`; };
     const displayUrl = location.origin + location.pathname + '#display';
+    const code = state.config.joinCode;
     el.innerHTML = `
+      ${store.mode === 'cloud' && code ? `<div class="card fam-card"><h3 style="margin-top:0">👨‍👩‍👧 رمز العائلة</h3>
+        <div class="code-big">${esc(code)}</div>
+        <p class="small muted">أي جهاز يفتح الصفحة ويكتب هالرمز ينضم لعائلتكم (جوالات الأبناء، الأم، شاشة البيت).</p>
+        <button class="btn blue block" id="shareCode">📤 أرسل رابط الانضمام</button></div>` : ''}
+      <div class="card"><h3 style="margin-top:0">🏷 اسم العائلة</h3><input class="t" id="ftitle" value="${esc(d.title || '')}" placeholder="مثال: عائلة أبو ليث"></div>
+      <div class="card"><h3 style="margin-top:0">⭐ طريقة التقييم</h3>
+        <div class="seg"><button class="${d.settings.scoring !== 'parent' ? 'on' : ''}" data-sc="self">الابن يسجل ونعتمد</button><button class="${d.settings.scoring === 'parent' ? 'on' : ''}" data-sc="parent">الوالدين يسجلون</button></div>
+        <label class="f">نقاط "بعد التذكير" (من النقاط الكاملة)</label>
+        <div class="seg">${[25, 50, 75].map(v => `<button class="${(d.settings.remindedPct ?? 50) === v ? 'on' : ''}" data-rp="${v}">${v}%</button>`).join('')}</div>
+        <label class="f">المنافسة</label>
+        <div class="seg"><button class="${d.settings.period !== 'day' ? 'on' : ''}" data-pd="week">أسبوعية</button><button class="${d.settings.period === 'day' ? 'on' : ''}" data-pd="day">يومية</button></div>
+        <p class="small muted" style="margin-bottom:0">🌟 بادر بنفسه = النقاط كاملة · 👍 بعد التذكير = جزء منها · ما سواه = صفر وما يطلع لأحد</p></div>
       <div class="card"><h3 style="margin-top:0">💎 قيم العائلة</h3><p class="small muted" style="margin-top:0">تظهر ثابتة فوق الشاشة. حط إيموجي في البداية لو تبي.</p>
         ${d.values.map((v, i) => `<div class="row" style="margin-bottom:8px"><input class="t" style="flex:1" value="${esc(v)}" data-val="${i}"><button class="x" style="width:40px" data-rmval="${i}">✕</button></div>`).join('')}
         <button class="btn ghost sm" id="addVal">＋ قيمة</button></div>
@@ -652,19 +937,18 @@ function settingsTab(el) {
           <button class="btn ghost sm" data-openc="${i}">${openCat === i ? '▲' : '▼'} البنود (${(c.items || []).length})</button>
           ${openCat === i ? `<div class="items-ed">${(c.items || []).map((it, j) => `<div class="item-ed">
             <div class="row"><input class="t" style="flex:1" value="${esc(it.name)}" placeholder="اسم البند" data-it="${i}|${j}" data-k="name"><input class="t" style="width:70px" inputmode="numeric" value="${it.pts || ''}" placeholder="نقاط" data-it="${i}|${j}" data-k="pts"><button class="x" style="width:40px" data-rmit="${i}|${j}">✕</button></div>
-            <div class="kidpick small">${d.members.filter(m => m.role === 'kid').map(k => `<button class="${!it.kids?.length || it.kids.includes(k.id) ? 'on' : ''}" data-itkid="${i}|${j}|${esc(k.id)}">${esc(k.avatar)} ${esc(k.name)}</button>`).join('')}</div></div>`).join('')}
+            <div class="kidpick small">${d.members.filter(m => m.role === 'kid').map(k => `<button class="${effOn(it, k) ? 'on' : ''}" data-itkid="${i}|${j}|${esc(k.id)}">${esc(k.avatar)} ${esc(k.name)}</button>`).join('')}</div></div>`).join('')}
             <button class="btn ghost sm" data-additem="${i}">＋ بند</button></div>` : ''}</div>`).join('')}
         <button class="btn ghost sm" id="addCat">＋ مجال جديد</button></div>
       <div class="card"><h3 style="margin-top:0">⚙️ عام</h3>
-        <label class="f">هدف الأسبوع (نقاط)</label><input class="t" id="wt" inputmode="numeric" value="${d.settings.weeklyTarget}">
+        <label class="f">الهدف (نقاط ${d.settings.period === 'day' ? 'اليوم' : 'الأسبوع'})</label><input class="t" id="wt" inputmode="numeric" value="${d.settings.weeklyTarget}">
         <label class="f">بداية الأسبوع</label>
         <select class="t" id="ws">${[[5, 'الجمعة'], [6, 'السبت'], [0, 'الأحد'], [1, 'الاثنين']].map(([v, l]) => `<option value="${v}" ${d.settings.weekStart === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <label class="f">وقت رسالة الشاشة اليومية 📣</label>
         <div class="row"><input class="t" type="time" id="st" value="${esc(d.settings.speakTime || '19:30')}" style="flex:1"><label class="row small"><input type="checkbox" id="so" ${d.settings.speakOn !== false ? 'checked' : ''}> مفعّلة</label></div>
         <p class="small muted" style="margin:4px 0 0">الشاشة تمدح متصدر الأسبوع وتشجع الباقين بشكل جماعي (بدون ما تذكر مين الأخير).</p>
         <button class="btn blue sm" id="annNow" style="margin-top:8px">📣 خل الشاشة تتكلم الحين</button>
-        <label class="f">أعلى نقاط للعمل الواحد</label>
-        <select class="t" id="mp">${[5, 10].map(v => `<option ${d.settings.maxPoints === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <label class="f">نقاط "شيء أفتخر فيه" المقترحة</label><input class="t" id="dp" inputmode="numeric" value="${d.settings.defaultPts || 5}"></div>
       <div class="card"><h3 style="margin-top:0">🏅 رسائل التشجيع</h3><p class="small muted" style="margin-top:0">تظهر للطفل في جواله فقط حسب نقاط أسبوعه (من كم نقطة تبدأ)</p>
         ${d.levels.map((l, i) => `<div class="lvl-row"><input class="t icon" value="${esc(l.icon)}" data-l="${i}" data-k="icon"><input class="t" value="${esc(l.label)}" data-l="${i}" data-k="label"><input class="t" inputmode="numeric" value="${l.min}" data-l="${i}" data-k="min"></div>`).join('')}</div>
       <div class="card"><h3 style="margin-top:0">🎁 المكافآت</h3><p class="small muted" style="margin-top:0">تظهر في أسفل الشاشة. (برنامج المكافآت الكامل بنضيفه بعدين)</p>
@@ -674,8 +958,10 @@ function settingsTab(el) {
       <button class="btn green block" id="saveCfg">حفظ الإعدادات 💾</button>
       <div class="card" style="margin-top:14px"><h3 style="margin-top:0">📺 رابط شاشة العرض</h3>
         <input class="t" readonly value="${esc(displayUrl)}" id="durl" style="direction:ltr">
-        <div class="row" style="margin-top:8px"><button class="btn blue sm" id="copy">نسخ الرابط</button><button class="btn ghost sm" id="backup">تنزيل نسخة احتياطية</button></div></div>`;
-    $$('[data-m]', el).forEach(i => i.oninput = () => { const k = i.dataset.k; d.members[i.dataset.m][k] = k === 'pin' ? i.value.replace(/\D/g, '') : i.value; });
+        <div class="row" style="margin-top:8px"><button class="btn blue sm" id="copy">نسخ الرابط</button><button class="btn ghost sm" id="backup">تنزيل نسخة احتياطية</button></div></div>
+      <div class="card"><h3 style="margin-top:0">📱 هذا الجهاز</h3><p class="small muted" style="margin-top:0">تفصل هالجهاز عن العائلة (البيانات تظل محفوظة، وترجع بالرمز).</p>
+        <button class="btn ghost sm" id="leave">فصل هذا الجهاز</button></div>`;
+    $$('[data-m]', el).forEach(i => i.oninput = () => { const k = i.dataset.k; const v = i.value.replace(/\D/g, ''); d.members[i.dataset.m][k] = k === 'pin' ? v : k === 'age' ? (Number(v) || null) : i.value; });
     $$('[data-photo]', el).forEach(i => i.onchange = async () => {
       const f = i.files[0]; if (!f) return;
       try { d.members[i.dataset.photo][i.dataset.k] = await resizeImage(f); draw(); toast('الصورة جاهزة، لا تنسى تضغط حفظ'); } catch { toast('ما قدرنا نقرأ الصورة'); }
@@ -690,9 +976,11 @@ function settingsTab(el) {
     $$('[data-itkid]', el).forEach(b => b.onclick = () => {
       const [i, j, kid] = b.dataset.itkid.split('|'); const it = d.categories[+i].items[+j];
       const allKids = d.members.filter(m => m.role === 'kid').map(m => m.id);
-      let cur = it.kids?.length ? [...it.kids] : [...allKids];
+      const kidsArr = d.members.filter(m => m.role === 'kid');
+      let cur = kidsArr.filter(k => effOn(it, k)).map(k => k.id);
       cur = cur.includes(kid) ? cur.filter(x => x !== kid) : [...cur, kid];
-      it.kids = cur.length === allKids.length ? [] : cur; draw();
+      delete it.ages;
+      it.kids = cur.length === allKids.length ? [] : cur.length ? cur : ['none']; draw();
     });
     $$('[data-val]', el).forEach(i => i.oninput = () => { d.values[i.dataset.val] = i.value; });
     $$('[data-rmval]', el).forEach(b => b.onclick = () => { d.values.splice(+b.dataset.rmval, 1); draw(); });
@@ -701,10 +989,16 @@ function settingsTab(el) {
     $$('[data-rm]', el).forEach(b => b.onclick = () => { d.members.splice(+b.dataset.rm, 1); draw(); });
     $$('[data-rmc]', el).forEach(b => b.onclick = () => { d.categories.splice(+b.dataset.rmc, 1); draw(); });
     $$('[data-addm]', el).forEach(b => b.onclick = () => { const role = b.dataset.addm; const n = d.members.filter(m => m.role === 'kid').length; d.members.push({ id: uid(role === 'kid' ? 'k' : 'p'), role, name: '', pin: '', avatar: role === 'kid' ? AVATARS[n % 16] : '🧔', color: role === 'kid' ? COLORS[n % COLORS.length] : '#e67e22' }); draw(); });
-    $('#addCat', el).onclick = () => { d.categories.push({ id: uid('c'), name: '', icon: '⭐' }); draw(); };
+    $('#addCat', el).onclick = () => { d.categories.push({ id: uid('c'), name: '', icon: '⭐', items: [{ id: uid('i'), name: 'مبادرة', pts: 8, initiative: true }] }); openCat = d.categories.length - 1; draw(); };
     $('#wt', el).oninput = e => (d.settings.weeklyTarget = parseInt(e.target.value, 10) || 400);
     $('#ws', el).onchange = e => (d.settings.weekStart = +e.target.value);
-    $('#mp', el).onchange = e => (d.settings.maxPoints = +e.target.value);
+    $('#dp', el).oninput = e => (d.settings.defaultPts = parseInt(e.target.value, 10) || 5);
+    $('#ftitle', el).oninput = e => (d.title = e.target.value);
+    if ($('#shareCode', el)) $('#shareCode', el).onclick = () => shareInvite(code);
+    $$('[data-sc]', el).forEach(b => b.onclick = () => { d.settings.scoring = b.dataset.sc; draw(); });
+    $$('[data-rp]', el).forEach(b => b.onclick = () => { d.settings.remindedPct = +b.dataset.rp; draw(); });
+    $$('[data-pd]', el).forEach(b => b.onclick = () => { d.settings.period = b.dataset.pd; draw(); });
+    $('#leave', el).onclick = () => { if (leaveArmed) leaveFamily(); else { leaveArmed = true; $('#leave', el).textContent = 'متأكد؟ اضغط مرة ثانية'; } };
     $('#st', el).onchange = e => (d.settings.speakTime = e.target.value || '19:30');
     $('#so', el).onchange = e => (d.settings.speakOn = e.target.checked);
     $('#annNow', el).onclick = () => { store.saveConfig({ ...JSON.parse(JSON.stringify(state.config)), announceAt: Date.now() }).catch(fail); toast('📣 الشاشة بتتكلم الحين'); };
@@ -752,7 +1046,7 @@ function faceHtml(m, tier, cls) {
   return img ? `<div class="${cls} photo" style="background-image:url('${img}');border-color:${esc(m.color)}"></div>` : `<div class="${cls}" style="background:#fff;border-color:${esc(m.color)}">${esc(m.avatar)}</div>`;
 }
 // ترتيب الأسبوع (للاحتفال بالمتصدر فقط)
-function weekBoard(kind = 'week', at) {
+function weekBoard(kind = P(), at) {
   return kids().map(k => ({ k, pts: at ? totalsBetween(k.id, at[0], at[1]) : totals(k.id, kind).pts })).sort((a, b) => b.pts - a.pts);
 }
 function totalsBetween(kidId, from, to) {
@@ -771,9 +1065,9 @@ function dailyMessage() {
   if (!top.pts) return { kid: null, title: 'يلا يا أبطال! 🌟', text: 'الأسبوع لسه في أوله، كل عمل حلو يعطيكم نجوم. مين بيسجل أول نجمة؟' };
   const others = b.slice(1).map(x => x.k.name);
   const tie = b[1] && b[1].pts === top.pts;
-  const praise = tie ? `ما شاء الله! ${b.filter(x => x.pts === top.pts).map(x => x.k.name).join(' و')} متساوين في الصدارة!` : `ما شاء الله يا ${top.k.name}! أنت متصدر الأسبوع بـ ${top.pts} نقطة. الله يحفظك، استمر يا بطل! 👑`;
+  const praise = tie ? `ما شاء الله! ${b.filter(x => x.pts === top.pts).map(x => x.k.name).join(' و')} متساوين في الصدارة!` : `ما شاء الله يا ${top.k.name}! أنت المتصدر ${PL()} بـ ${top.pts} نقطة. الله يحفظك، استمر يا بطل! 👑`;
   const enc = others.length && !tie ? ` ويا ${others.join(' و')}، أنتم قريبين! كل عمل حلو اليوم يرفع البار حقكم. نؤمن فيكم 💪` : '';
-  return { kid: tie ? null : top.k, title: tie ? '🔥 منافسة قوية!' : `👑 ${top.k.name} متصدر الأسبوع`, text: praise + enc, pct: Math.round((top.pts / tgt) * 100) };
+  return { kid: tie ? null : top.k, title: tie ? '🔥 منافسة قوية!' : `👑 ${top.k.name} المتصدر ${PL()}`, text: praise + enc, pct: Math.round((top.pts / tgt) * 100) };
 }
 function speak(text) {
   try {
@@ -790,7 +1084,7 @@ function displayView() {
   const clouds = ['☁️', '☁️', '☁️', '🎈'].map((c, i) => `<span style="top:${10 + i * 20}%;animation-duration:${80 + i * 25}s;animation-delay:-${i * 23}s">${c}</span>`).join('');
   app.innerHTML = `<div class="display">
     <div class="clouds">${clouds}</div>
-    <div class="d-head"><h1 class="d-title">⭐ نجوم البيت</h1><div class="d-scene-title" id="stitle"></div><div class="d-clock" id="clock"></div></div>
+    <div class="d-head"><h1 class="d-title">⭐ ${esc(state.config.title || 'نجوم البيت')}</h1><div class="d-scene-title" id="stitle"></div><div class="d-clock" id="clock"></div></div>
     <div class="d-values" id="vals"></div>
     <div id="bn" style="z-index:1"></div>
     <div class="d-stage" id="stage"></div>
@@ -802,7 +1096,7 @@ function displayView() {
 
   // المشاهد تتبدل: السباق (الأساسي)، المجالات، المشاريع، وأول يوم في الأسبوع: بطل الأسبوع الماضي
   const fixed = location.hash.split('/')[1];
-  const SCENES = { main: { label: '🏆 أبطال الأسبوع', ms: 45000 }, projects: { label: '🎯 مشاريعنا لهالسنة', ms: 15000 }, champ: { label: '🏆 بطل الأسبوع الماضي', ms: 12000 } };
+  const SCENES = { main: { label: P() === 'day' ? '🏆 أبطال اليوم' : '🏆 أبطال الأسبوع', ms: 45000 }, projects: { label: '🎯 مشاريعنا لهالسنة', ms: 15000 }, champ: { label: '🏆 بطل الأسبوع الماضي', ms: 12000 } };
   const sceneList = () => {
     const l = ['main', 'projects'];
     const firstDay = Date.now() - periodStart('week') < 86400000;
@@ -825,7 +1119,7 @@ function displayView() {
   // المشهد الأساسي: فوق منصة التتويج (المجموع الكلي)، وتحت بارات كل مجال جنب بعض
   const drawMain = () => {
     const ks = kids(); const cs = state.config.categories; const tgt = settings().weeklyTarget;
-    const board = ks.map(k => ({ k, t: totals(k.id, 'week') })).sort((a, b) => b.t.pts - a.t.pts);
+    const board = ks.map(k => ({ k, t: totals(k.id, P()) })).sort((a, b) => b.t.pts - a.t.pts);
     // الترتيب: المتساوين ياخذون نفس المركز
     let rank = 0, prev = null; board.forEach((x, i) => { if (x.t.pts !== prev) { rank = i + 1; prev = x.t.pts; } x.rank = rank; });
     const order = board.length >= 3 ? [board[1], board[0], board[2], ...board.slice(3)] : board.length === 2 ? [board[1], board[0]] : board;
@@ -843,16 +1137,16 @@ function displayView() {
           <div class="pod-goal"><span style="width:${Math.round(pct * 100)}%"></span></div>
         </div></div>`;
     }).join('')}</div>`;
-    const tot = ks.map(k => totals(k.id, 'week'));
+    const tot = ks.map(k => totals(k.id, P()));
     const maxV = Math.max(1, ...tot.flatMap(t => cs.map(c => t.byCat[c.id] || 0)));
     const bars = `<div class="clusters">${cs.map(c => `<div class="cluster">
       <div class="cl-bars">${ks.map((k, i) => { const v = tot[i].byCat[c.id] || 0; const best = v > 0 && v === Math.max(...tot.map(t => t.byCat[c.id] || 0));
         return `<div class="cb"><div class="cb-col" style="height:${4 + (v / maxV) * 96}%;--c:${esc(k.color)}"><div class="cb-top">${best ? '<i>⭐</i>' : ''}<b>${v}</b>${faceHtml(k, 0, 'cb-face')}</div></div></div>`; }).join('')}</div>
       <div class="cl-name"><span>${esc(c.icon)}</span>${esc(c.name)}</div>
     </div>`).join('')}</div>`;
-    const daysLeft = 7 - Math.floor((Date.now() - periodStart('week')) / 86400000);
+    const daysLeft = P() === 'day' ? 0 : 7 - Math.floor((Date.now() - periodStart('week')) / 86400000);
     return `<div class="main">
-      <div class="main-top">${podium}<div class="main-side"><div class="ms-goal">🎯 هدف الأسبوع<br><b>${tgt}</b></div>${daysLeft > 0 ? `<div class="ms-days">⏳ باقي<br><b>${daysLeft}</b> ${daysLeft <= 2 ? (daysLeft === 1 ? 'يوم' : 'يومين') : 'أيام'}</div>` : ''}</div></div>
+      <div class="main-top">${podium}<div class="main-side"><div class="ms-goal">🎯 هدف ${P() === 'day' ? 'اليوم' : 'الأسبوع'}<br><b>${tgt}</b></div>${daysLeft > 0 ? `<div class="ms-days">⏳ باقي<br><b>${daysLeft}</b> ${daysLeft <= 2 ? (daysLeft === 1 ? 'يوم' : 'يومين') : 'أيام'}</div>` : ''}</div></div>
       ${bars}</div>`;
   };
   const drawProjects = () => {
@@ -878,7 +1172,7 @@ function displayView() {
   };
   const drawFoot = () => {
     const recent = sortedEntries().filter(e => e.status === 'approved' && member(e.kidId) && e.score > 0).slice(0, 12);
-    $('#tick').innerHTML = recent.length ? recent.map(e => { const k = member(e.kidId); const c = cat(e.catId); return `<span>${esc(k.avatar)} ${esc(k.name)} ⭐ +${e.score} ${esc(c.icon)} ${esc(e.desc || c.name)}</span>`; }).join('') : '<span>🌟 كل عمل حلو يحسب لك نقاط! 🌟</span>';
+    $('#tick').innerHTML = recent.length ? recent.map(e => { const k = member(e.kidId); const c = cat(e.catId); return e.star ? `<span class="tk-star">🌟 ${esc(k.name)}: ${esc(e.desc)} +${e.score}</span>` : `<span>${esc(k.avatar)} ${esc(k.name)} ⭐ +${e.score} ${esc(c.icon)} ${esc(e.desc || c.name)}</span>`; }).join('') : '<span>🌟 كل عمل حلو يحسب لك نقاط! 🌟</span>';
     const r = state.config.rewards || {};
     $('#rew').textContent = r.week ? `🎁 مكافأة الأسبوع: ${r.week}` : '';
   };
@@ -890,7 +1184,7 @@ function displayView() {
     const q = queue.shift(); const box = $('#celebrate');
     const img = q.kid && safeImg(q.kid.photoHappy || q.kid.photo);
     const faceEl = q.kid ? (img ? `<div class="cel-photo" style="background-image:url('${img}')"></div>` : `<div class="e">${esc(q.kid.avatar)}</div>`) : `<div class="e">${q.emoji || '🎉'}</div>`;
-    box.innerHTML = `<div class="msg ${q.long ? 'long' : ''}">${faceEl}<div class="t">${esc(q.title)}</div><div class="s">${esc(q.text || '')}</div></div>`;
+    box.innerHTML = `<div class="msg ${q.long ? 'long' : ''} ${q.gold ? 'gold' : ''}">${faceEl}<div class="t">${esc(q.title)}</div><div class="s">${esc(q.text || '')}</div></div>`;
     box.hidden = false;
     if (q.confetti !== false) for (let i = 0; i < 40; i++) { const s = document.createElement('div'); s.className = 'confetti'; s.textContent = ['⭐', '🎉', '✨', '🌟', '🎈'][i % 5]; s.style.left = Math.random() * 100 + 'vw'; s.style.animationDuration = 2 + Math.random() * 2.5 + 's'; s.style.animationDelay = Math.random() * .8 + 's'; document.body.appendChild(s); setTimeout(() => s.remove(), 5500); }
     if (q.speak) speak(q.speak);
@@ -908,7 +1202,8 @@ function displayView() {
     if (ready) for (const e of state.entries) {
       if (e.status === 'approved' && seen.get(e.id) !== 'approved' && e.score > 0 && Date.now() - (e.approvedAt || e.createdAt) < 10 * 60000) {
         const k = member(e.kidId); const c = cat(e.catId);
-        if (k) queue.push({ kid: k, title: `${k.name} ⭐ +${e.score}`, text: `${c.icon} ${e.desc || c.name}` });
+        if (k && e.star) queue.push({ kid: k, title: `🌟 لحظة فخر: ${k.name}!`, text: `${e.desc}${e.praise ? ` · 💬 ${e.praise}` : ''}`, speak: `ما شاء الله يا ${k.name}! ${e.praise || 'فخورين فيك'}`, ms: 9000, long: true, gold: true });
+        else if (k) queue.push({ kid: k, title: `${k.name} ⭐ +${e.score}`, text: `${c.icon} ${e.desc || c.name}` });
       }
     }
     state.entries.forEach(e => seen.set(e.id, e.status));
