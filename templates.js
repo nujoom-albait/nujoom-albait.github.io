@@ -79,11 +79,14 @@ export const TEMPLATES = {
 };
 
 export const AGE_GROUPS = [
-  { id: 'small', label: 'صغار (أقل من ٨)' },
+  { id: 'small', label: 'صغار (٣ إلى ٧)' },
   { id: 'mid', label: 'وسط (٨ إلى ١٢)' },
-  { id: 'teen', label: 'كبار (١٣ وفوق)' },
+  { id: 'teen', label: 'مراهقين (١٣ إلى ١٧)' },
+  { id: 'young', label: 'شباب (١٨ إلى ٢٠)' },
 ];
-export const ageGroup = age => (!age ? null : age < 8 ? 'small' : age < 13 ? 'mid' : 'teen');
+export const ageGroup = age => (!age ? null : age < 8 ? 'small' : age < 13 ? 'mid' : age < 18 ? 'teen' : 'young');
+// الشباب ياخذون بنود المراهقين بعد إذا ما لها بنود خاصة
+export const ageMatch = (ages, g) => !ages?.length || !g || ages.includes(g) || (g === 'young' && ages.includes('teen'));
 
 // ثيمات صفحة الابن: كل ثيم سباق بشكل مختلف، والتقدم يبين كأن اللاعب يتقدم في المضمار
 // ages: الفئات العمرية اللي يطلع لها الثيم كاقتراح أول (يقدر يختار أي ثيم بعد)
@@ -102,5 +105,56 @@ export const THEMES = [
   { id: 'lanterns', name: 'فوانيس وأنوار', ages: ['small', 'mid', 'teen'], runner: '🏮', finish: '🌙', deco: ['✨', '⭐', '🕌'], bg: 'linear-gradient(180deg,#2b2d6e,#7a3f8f)', track: '#5e4aa6', accent: '#ffc24b', motion: 'fly', dark: true },
   { id: 'climb', name: 'تسلق القمة', ages: ['teen'], runner: '🧗', finish: '🚩', deco: ['⛰️', '🦅', '❄️'], bg: 'linear-gradient(180deg,#9ecbff,#e8f2ff)', track: '#b8c7d9', accent: '#3d6fa8', motion: 'run' },
 ];
-const DEFAULT_THEME = { small: 'jump', mid: 'cars', teen: 'marathon' };
+const DEFAULT_THEME = { small: 'jump', mid: 'cars', teen: 'marathon', young: 'climb' };
 export const themeFor = (id, group) => THEMES.find(t => t.id === id) || THEMES.find(t => t.id === DEFAULT_THEME[group]) || THEMES[3];
+
+// مكتبة المكافآت: أمثلة يختار منها الوالدين أو الابن، أو يكتبون مكافأتهم. ولا وحدة إجبارية.
+// المكافأة دايمًا امتياز للفائز (يختار، يجرب، ينكرم)، وما تكون أبد خدمة يسويها أخوه له.
+// period: week | month | season | year · ages: الفئات (بدون = للكل) · kind: النوع
+const r = (icon, name, period, ages, kind) => ({ icon, name, period, ages, kind });
+export const REWARD_KINDS = { choice: 'يختار', time: 'وقت خاص', experience: 'تجربة', honor: 'تكريم', trust: 'ثقة ومسؤولية', gift: 'هدية', cash: 'مبلغ' };
+export const REWARDS = [
+  // أسبوعي
+  r('📖', 'يختار قصة النوم', 'week', ['small'], 'choice'),
+  r('🍦', 'طلعة آيس كريم', 'week', ['small', 'mid'], 'experience'),
+  r('🌳', 'طلعة حديقة', 'week', ['small', 'mid'], 'experience'),
+  r('⭐', 'ستيكر أو لعبة صغيرة', 'week', ['small'], 'gift'),
+  r('👨‍👦', 'وقت خاص مع بابا', 'week', null, 'time'),
+  r('👩‍👦', 'وقت خاص مع ماما', 'week', null, 'time'),
+  r('🍽️', 'يختار وجبة العشاء', 'week', null, 'choice'),
+  r('🍔', 'يختار مطعم الويكند', 'week', ['mid', 'teen', 'young'], 'choice'),
+  r('🎮', 'ساعة لعب زيادة', 'week', ['mid', 'teen'], 'time'),
+  r('🧑‍🤝‍🧑', 'يعزم صديق للبيت', 'week', ['mid', 'teen'], 'choice'),
+  r('🎬', 'يختار فيلم العائلة (مناسب للعائلة)', 'week', ['mid', 'teen', 'young'], 'choice'),
+  r('☕', 'طلعة كافيه مع بابا', 'week', ['teen', 'young'], 'time'),
+  // شهري
+  r('🤸', 'ترامبولين', 'month', ['small', 'mid'], 'experience'),
+  r('🏎️', 'كارتنق', 'month', ['mid', 'teen', 'young'], 'experience'),
+  r('⚽', 'طلعة ملعب مع أصدقائه', 'month', ['mid', 'teen', 'young'], 'experience'),
+  r('🗓️', 'يختار برنامج يوم العائلة', 'month', null, 'choice'),
+  r('📚', 'كتاب يختاره', 'month', ['mid', 'teen', 'young'], 'gift'),
+  r('🛠️', 'أداة لهوايته', 'month', ['mid', 'teen', 'young'], 'gift'),
+  r('✉️', 'رسالة بخط يد بابا: ليش فخور فيه', 'month', null, 'honor'),
+  r('🖼️', 'صورته في "جدار الأبطال"', 'month', null, 'honor'),
+  r('🔑', 'مسؤول عن شي حقيقي في البيت بصلاحيات', 'month', ['mid', 'teen'], 'trust'),
+  // فصلي
+  r('🏅', 'ميدالية معدن حقيقية (برونزي/فضي/ذهبي)', 'season', null, 'honor'),
+  r('🏆', 'كأس محفور عليه اسمه', 'season', null, 'honor'),
+  r('👴', 'حفل تكريم بحضور الجد والجدة', 'season', null, 'honor'),
+  r('🐎', 'ركوب خيل', 'season', ['small', 'mid', 'teen'], 'experience'),
+  r('🔬', 'ورشة علوم أطفال (مثل إثراء)', 'season', ['small', 'mid'], 'experience'),
+  r('🎢', 'يوم في مدينة ألعاب', 'season', ['small', 'mid'], 'experience'),
+  r('🤖', 'دورة روبوتات أو برمجة', 'season', ['mid', 'teen'], 'experience'),
+  r('🎣', 'رحلة صيد بالقارب', 'season', ['mid', 'teen', 'young'], 'experience'),
+  r('🏕️', 'تخييم ليلة في البر يخطط له هو', 'season', ['mid', 'teen', 'young'], 'trust'),
+  r('🤿', 'دورة غوص', 'season', ['teen', 'young'], 'experience'),
+  r('🎯', 'دورة رماية', 'season', ['teen', 'young'], 'experience'),
+  r('💼', 'يرافق بابا يوم في دوامه', 'season', ['teen', 'young'], 'trust'),
+  r('🕌', 'يحضر مع بابا الديوانية أو المجلس كرجل', 'season', ['teen', 'young'], 'trust'),
+  r('💰', 'مبلغ نهاية الفصل (صرف + ادخار + صدقة)', 'season', null, 'cash'),
+  // سنوي
+  r('🧭', 'يخطط رحلة العائلة كاملة بميزانية', 'year', ['teen', 'young'], 'trust'),
+  r('✈️', 'رحلة خاصة مع بابا لحاله', 'year', ['mid', 'teen', 'young'], 'time'),
+  r('🕋', 'عمرة أو زيارة للعتبات', 'year', null, 'experience'),
+  r('🗺️', 'صاحب أعلى أوسمة يختار وجهة رحلة العائلة', 'year', null, 'choice'),
+];

@@ -1,7 +1,7 @@
 // نجوم البيت: شاشة تحفيز العائلة
 // صفحة وحدة فيها: شاشة الدخول، لوحة الأبناء، لوحة الوالدين، وشاشة العرض (#display) للعرض فقط
 
-import { TEMPLATES, AGE_GROUPS, ageGroup, THEMES, themeFor } from './templates.js';
+import { TEMPLATES, AGE_GROUPS, ageGroup, ageMatch, THEMES, themeFor, REWARDS, REWARD_KINDS } from './templates.js';
 
 const FIREBASE_VERSION = '11.0.2';
 const LS = { session: 'nj_session', cfg: 'nj_demo_config', snapshot: 'nj_last_snapshot', family: 'nj_family' };
@@ -57,7 +57,7 @@ const member = id => members().find(m => m.id === id);
 // البند يطلع للولد إذا انختار له بالاسم، أو إذا يناسب فئته العمرية، أو إذا للكل
 function itemsFor(c, kidId) {
   const k = member(kidId); const g = ageGroup(Number(k?.age));
-  return (c.items || []).filter(it => it.kids?.length ? it.kids.includes(kidId) : it.ages?.length ? (!g || it.ages.includes(g)) : true);
+  return (c.items || []).filter(it => it.kids?.length ? it.kids.includes(kidId) : ageMatch(it.ages, g));
 }
 const cat = id => (state.config?.categories || []).find(c => c.id === id) || { id, name: 'أخرى', icon: '⭐' };
 const settings = () => ({ weekStart: 5, maxPoints: 10, weeklyTarget: 400, period: 'week', scoring: 'self', ...(state.config?.settings || {}) });
@@ -72,6 +72,7 @@ function periodStart(kind, now = new Date()) {
   if (kind === 'day') { /* بداية اليوم */ }
   else if (kind === 'week') d.setDate(d.getDate() - ((d.getDay() - settings().weekStart + 7) % 7));
   else if (kind === 'month') d.setDate(1);
+  else if (kind === 'season') d.setMonth(Math.floor(d.getMonth() / 3) * 3, 1);
   else if (kind === 'year') d.setMonth(0, 1);
   return d.getTime();
 }
@@ -624,6 +625,128 @@ function badgesCard(k) {
     <div class="small muted" style="margin-top:8px">🌟 أول مرة فوق ${b.good}٪ · 🔥 أسابيع ورا بعض فوق ${b.good}٪ (🥉${b.tiers[0]} 🥈${b.tiers[1]} 🥇${b.tiers[2]}) · 📈 ${b.weeks} أسابيع تحسن ورا بعض</div></div>`;
 }
 
+// ---------- المكافآت ----------
+// برنامج المكافآت: أمثلة من المكتبة أو مكتوبة، لكل فترة. يستحقها اللي يوصل نسبة "الإنجاز" من هدف الفترة
+const RP = { week: 'الأسبوع', month: 'الشهر', season: 'الفصل', year: 'السنة' };
+const RP_ICON = { week: '📅', month: '🗓️', season: '🏅', year: '🏆' };
+const CASH_DEF = { on: false, base: 0, rank: [0, 0, 0], split: { spend: 50, save: 30, charity: 20 } };
+function periodEnd(kind) {
+  const d = new Date(periodStart(kind));
+  if (kind === 'week') d.setDate(d.getDate() + 7); else if (kind === 'month') d.setMonth(d.getMonth() + 1);
+  else if (kind === 'season') d.setMonth(d.getMonth() + 3); else d.setFullYear(d.getFullYear() + 1);
+  return d.getTime();
+}
+function rewardPlan() {
+  const c = state.config || {}; const p = c.rewardPlan;
+  const out = { week: [], month: [], season: [], year: [], ...(p || {}) };
+  out.cash = { ...CASH_DEF, ...(p?.cash || {}), split: { ...CASH_DEF.split, ...(p?.cash?.split || {}) } };
+  if (!p) { const r = c.rewards || {}; ['week', 'month', 'year'].forEach(k => r[k] && out[k].push({ id: 'legacy_' + k, icon: '🎁', name: r[k], kids: [] })); }
+  return out;
+}
+const rewardsForKid = (kind, kidId) => rewardPlan()[kind].filter(x => !x.kids?.length || x.kids.includes(kidId));
+function periodProgress(kidId, kind) {
+  const from = periodStart(kind), to = periodEnd(kind); const days = Math.round((to - from) / 864e5);
+  const perDay = P() === 'day' ? settings().weeklyTarget * 6 / 7 : settings().weeklyTarget / 7;
+  const need = Math.max(1, Math.round(perDay * days * badgeCfg().good / 100));
+  const pts = totalsBetween(kidId, from, to);
+  return { pts, need, pct: clamp(Math.round(pts / need * 100), 0, 100), done: pts >= need, left: Math.max(0, need - pts) };
+}
+const saveFresh = fn => { const c = JSON.parse(JSON.stringify(state.config)); fn(c); return store.saveConfig(c).catch(fail); };
+const rewardLib = (period, g) => REWARDS.filter(x => x.period === period && (!g || ageMatch(x.ages, g)));
+
+function rewardsCard(k) {
+  const plan = rewardPlan(); const g = ageGroup(Number(k.age));
+  const rows = Object.keys(RP).map(kind => {
+    const list = rewardsForKid(kind, k.id); const cash = kind === 'season' && plan.cash.on;
+    if (!list.length && !cash) return '';
+    const pr = periodProgress(k.id, kind);
+    return `<div class="rw-row ${pr.done ? 'done' : ''}"><div class="rw-head"><b>${RP_ICON[kind]} مكافأة ${RP[kind]}</b><span>${pr.done ? '🎉 استحقيتها!' : `باقي ${pr.left} نقطة`}</span></div>
+      <div class="rw-list">${list.map(x => `<span>${esc(x.icon || '🎁')} ${esc(x.name)}</span>`).join('')}${cash ? `<span>💰 ${plan.cash.base} ريال${plan.cash.rank[0] ? ` + زيادة للأول ${plan.cash.rank[0]}` : ''}</span>` : ''}</div>
+      <div class="bdg-bar rw-bar"><span style="width:${pr.pct}%"></span><em>${pr.pct}%</em></div>
+      ${cash ? `<div class="small muted">💰 تتقسم: ${plan.cash.split.spend}٪ تصرفها · ${plan.cash.split.save}٪ تدخرها · ${plan.cash.split.charity}٪ صدقة</div>` : ''}</div>`;
+  }).join('');
+  const wishes = (state.config.wishes || []).filter(w => w.kidId === k.id).slice(-6).reverse();
+  const st = { new: '⏳ عند بابا وماما', ok: '✅ انضافت', later: '💛 بعدين' };
+  return `<div class="card rewards"><h3 style="margin-top:0">🎁 مكافآتي</h3>
+    ${rows || '<p class="small muted" style="margin-top:0">للحين ما في مكافآت. اكتب أمنيتك تحت وبابا وماما يشوفونها 👇</p>'}
+    <p class="small muted">تستحق المكافأة لما توصل ${badgeCfg().good}٪ من هدف الفترة.</p>
+    <button class="btn blue block" id="wishBtn">💭 عندي أمنية!</button>
+    <div id="wishForm" hidden></div>
+    ${wishes.length ? `<div class="rw-wishes">${wishes.map(w => `<div><span>${esc(w.icon || '💭')} ${esc(w.name)} <small class="muted">(${RP[w.period] || ''})</small></span><em>${st[w.status] || ''}</em></div>`).join('')}</div>` : ''}</div>`;
+}
+function wishForm(el, k) {
+  const g = ageGroup(Number(k.age)); const f = { period: 'week' };
+  const draw = () => {
+    el.innerHTML = `<div class="wish-box"><div class="seg">${Object.keys(RP).map(p => `<button class="${f.period === p ? 'on' : ''}" data-wp="${p}">${RP[p]}</button>`).join('')}</div>
+      <div class="small muted" style="margin:8px 0">اختار وحدة، أو اكتب أمنيتك بكلامك:</div>
+      <div class="lib">${rewardLib(f.period, g).map((x, i) => `<button data-wl="${i}">${esc(x.icon)} ${esc(x.name)}</button>`).join('')}</div>
+      <div class="row" style="margin-top:8px"><input class="t grow" id="wishTxt" placeholder="أمنيتي…"><button class="btn green sm" id="wishSend">أرسل</button></div></div>`;
+    $$('[data-wp]', el).forEach(b => b.onclick = () => { f.period = b.dataset.wp; draw(); });
+    const send = (icon, name) => { saveFresh(c => { c.wishes = [...(c.wishes || []), { id: uid('w'), kidId: k.id, icon, name, period: f.period, status: 'new', at: Date.now() }].slice(-60); }); el.hidden = true; toast('💭 انرسلت أمنيتك لبابا وماما'); };
+    $$('[data-wl]', el).forEach(b => b.onclick = () => { const x = rewardLib(f.period, g)[+b.dataset.wl]; send(x.icon, x.name); });
+    $('#wishSend', el).onclick = () => { const t = $('#wishTxt', el).value.trim(); if (!t) return toast('اكتب أمنيتك'); send('💭', t); };
+  };
+  draw();
+}
+
+function rewardsTab(el) {
+  ui.rw = ui.rw || { period: 'week', age: null, custom: '' };
+  const s = ui.rw;
+  const draw = () => {
+    const plan = rewardPlan(); const list = plan[s.period]; const ks = kids();
+    const wishes = (state.config.wishes || []).filter(w => w.status === 'new' && member(w.kidId));
+    const lib = rewardLib(s.period, s.age);
+    const has = new Set(list.map(x => x.name));
+    el.innerHTML = `
+      ${wishes.length ? `<div class="card"><h3 style="margin-top:0">💭 أمنيات الأولاد</h3>${wishes.map(w => { const k = member(w.kidId); return `<div class="rw-wish"><span>${esc(k.avatar)} <b>${esc(k.name)}</b>: ${esc(w.icon || '')} ${esc(w.name)} <small class="muted">(${RP[w.period]})</small></span>
+        <span class="row"><button class="btn green sm" data-wok="${esc(w.id)}">✅ أضفها</button><button class="btn ghost sm" data-wlater="${esc(w.id)}">💛 بعدين</button></span></div>`; }).join('')}</div>` : ''}
+      <div class="card"><h3 style="margin-top:0">🎁 برنامج المكافآت</h3>
+        <p class="small muted" style="margin-top:0">كله اختياري: اختاروا من الأمثلة أو اكتبوا مكافأتكم. المكافأة امتياز للفائز (يختار، يجرب، ينكرم). يستحقها اللي يوصل ${badgeCfg().good}٪ من هدف الفترة.</p>
+        <div class="seg">${Object.keys(RP).map(p => `<button class="${s.period === p ? 'on' : ''}" data-rpd="${p}">${RP_ICON[p]} ${RP[p]}</button>`).join('')}</div>
+        <div class="rw-plan">${list.length ? list.map((x, i) => `<div class="rw-item"><div class="row"><b class="grow">${esc(x.icon || '🎁')} ${esc(x.name)}</b><button class="icon-btn" data-rdel="${i}">✕</button></div>
+          <div class="kidpick small"><button class="${!x.kids?.length ? 'on' : ''}" data-rall="${i}">الكل</button>${ks.map(k => `<button class="${x.kids?.includes(k.id) ? 'on' : ''}" data-rkid="${i}|${esc(k.id)}">${esc(k.avatar)} ${esc(k.name)}</button>`).join('')}</div></div>`).join('') : `<p class="small muted">ما في مكافآت لـ${RP[s.period]} للحين.</p>`}</div>
+        <label class="f">✏️ اكتب مكافأة من عندكم</label>
+        <div class="row"><input class="t icon" id="rwIcon" value="🎁"><input class="t grow" id="rwName" placeholder="مثال: يختار وجهة طلعة الجمعة"><button class="btn green sm" id="rwAdd">إضافة</button></div></div>
+      <div class="card"><h3 style="margin-top:0">📚 أمثلة ومقترحات</h3>
+        <div class="kidpick small" style="margin-bottom:8px"><button class="${!s.age ? 'on' : ''}" data-rage="">كل الأعمار</button>${AGE_GROUPS.map(a => `<button class="${s.age === a.id ? 'on' : ''}" data-rage="${a.id}">${esc(a.label.split(' ')[0])}</button>`).join('')}</div>
+        <div class="lib">${lib.map((x, i) => `<button data-rlib="${i}" class="${has.has(x.name) ? 'on' : ''}">${esc(x.icon)} ${esc(x.name)} <small>${esc(REWARD_KINDS[x.kind] || '')}</small></button>`).join('') || '<p class="small muted">ما في أمثلة لهالفئة في هالفترة.</p>'}</div></div>
+      ${s.period === 'season' ? `<div class="card"><h3 style="margin-top:0">💰 مبلغ نهاية الفصل (اختياري ونادر)</h3>
+        <label class="row small"><input type="checkbox" id="cashOn" ${plan.cash.on ? 'checked' : ''}> تفعيل</label>
+        <div class="bset"><label>مبلغ لكل من يوصل الهدف</label><input class="t" id="cashBase" inputmode="numeric" value="${plan.cash.base}"><span>ريال</span></div>
+        <div class="bset"><label>زيادة بسيطة للأول / الثاني / الثالث</label>${[0, 1, 2].map(i => `<input class="t" data-crank="${i}" inputmode="numeric" value="${plan.cash.rank[i] || 0}">`).join('')}</div>
+        <div class="bset"><label>صرف / ادخار / صدقة ٪</label>${['spend', 'save', 'charity'].map(k => `<input class="t" data-csplit="${k}" inputmode="numeric" value="${plan.cash.split[k]}">`).join('')}</div>
+        <p class="small muted">الكل ياخذ المبلغ الأساسي إذا وصل الهدف، والترتيب يضيف شي بسيط بس.</p></div>` : ''}`;
+    const setPlan = fn => saveFresh(c => { const p = { ...rewardPlan() }; fn(p); c.rewardPlan = JSON.parse(JSON.stringify(p)); }).then(draw);
+    $$('[data-rpd]', el).forEach(b => b.onclick = () => { s.period = b.dataset.rpd; draw(); });
+    $$('[data-rage]', el).forEach(b => b.onclick = () => { s.age = b.dataset.rage || null; draw(); });
+    $$('[data-rdel]', el).forEach(b => b.onclick = () => setPlan(p => p[s.period].splice(+b.dataset.rdel, 1)));
+    $$('[data-rall]', el).forEach(b => b.onclick = () => setPlan(p => { p[s.period][+b.dataset.rall].kids = []; }));
+    $$('[data-rkid]', el).forEach(b => b.onclick = () => { const [i, id] = b.dataset.rkid.split('|'); setPlan(p => { const x = p[s.period][+i]; const cur = new Set(x.kids || []); cur.has(id) ? cur.delete(id) : cur.add(id); x.kids = cur.size === ks.length ? [] : [...cur]; }); });
+    $$('[data-rlib]', el).forEach(b => b.onclick = () => {
+      const x = lib[+b.dataset.rlib]; if (has.has(x.name)) return toast('موجودة في البرنامج');
+      const fit = ks.filter(k => ageMatch(x.ages, ageGroup(Number(k.age)))).map(k => k.id);
+      setPlan(p => p[s.period].push({ id: uid('r'), icon: x.icon, name: x.name, kids: fit.length === ks.length ? [] : fit }));
+      toast('انضافت 🎁');
+    });
+    $('#rwAdd', el).onclick = () => { const n = $('#rwName', el).value.trim(); if (!n) return toast('اكتب المكافأة'); const ic = $('#rwIcon', el).value.trim() || '🎁'; setPlan(p => p[s.period].push({ id: uid('r'), icon: ic, name: n, kids: [] })); };
+    const wishAct = (id, ok) => saveFresh(c => {
+      const w = (c.wishes || []).find(x => x.id === id); if (!w) return; w.status = ok ? 'ok' : 'later';
+      if (ok) { const p = { ...rewardPlan() }; p[w.period] = [...p[w.period], { id: uid('r'), icon: w.icon || '💭', name: w.name, kids: [w.kidId] }]; c.rewardPlan = JSON.parse(JSON.stringify(p)); }
+    }).then(draw);
+    $$('[data-wok]', el).forEach(b => b.onclick = () => { wishAct(b.dataset.wok, true); toast('✅ انضافت لبرنامج المكافآت'); });
+    $$('[data-wlater]', el).forEach(b => b.onclick = () => wishAct(b.dataset.wlater, false));
+    if ($('#cashOn', el)) {
+      const num = v => Math.max(0, Number(String(v).replace(/[^\d]/g, '')) || 0);
+      $('#cashOn', el).onchange = e => setPlan(p => { p.cash.on = e.target.checked; });
+      $('#cashBase', el).onchange = e => setPlan(p => { p.cash.base = num(e.target.value); });
+      $$('[data-crank]', el).forEach(i => i.onchange = () => setPlan(p => { p.cash.rank[+i.dataset.crank] = num(i.value); }));
+      $$('[data-csplit]', el).forEach(i => i.onchange = () => setPlan(p => { p.cash.split[i.dataset.csplit] = clamp(num(i.value), 0, 100); }));
+    }
+  };
+  draw();
+  return { update() { safeUpdate(el, draw); } };
+}
+
 // ---------- لوحة الأبناء ----------
 // النقاط: كل بند له نقاط. "بادرت بنفسي" = كاملة، "بعد التذكير" = جزء منها (من الإعدادات)
 const basePts = it => Number(it?.pts) || settings().defaultPts || 10;
@@ -648,6 +771,7 @@ function kidView() {
       <button class="proud-btn" id="proudBtn"><span>🌟</span><b>سويت شيء أفتخر فيه!</b><small>اكتبه بكلامك، وبابا وماما يقيمونه</small></button>
       <div class="card" id="formCard"></div>
       <div id="badges"></div>
+      <div id="rewards"></div>
       <div id="wall"></div>
       <div class="card"><h3 style="margin-top:0">آخر إنجازاتي</h3><div id="list"></div></div>
     </div>
@@ -658,9 +782,9 @@ function kidView() {
   $('#themeBtn').onclick = () => { const el = $('#themePick'); el.hidden = !el.hidden; if (!el.hidden) drawThemePick(); };
   const drawThemePick = () => {
     const k = me(); const g = ageGroup(Number(k.age)); const cur = themeFor(k.theme, g).id;
-    const list = [...THEMES].sort((a, b) => (b.ages.includes(g) ? 1 : 0) - (a.ages.includes(g) ? 1 : 0));
+    const list = [...THEMES].sort((a, b) => (ageMatch(b.ages, g) ? 1 : 0) - (ageMatch(a.ages, g) ? 1 : 0));
     $('#themePick').innerHTML = `<div class="card"><h3 style="margin-top:0">🎨 اختار جو صفحتك</h3>
-      <div class="themes">${list.map(t => `<button class="theme-tile ${cur === t.id && !k.themeColor && !k.themeBg ? 'on' : ''}" data-th="${t.id}" style="background:${t.bg}"><span>${t.runner}</span><b class="${t.dark ? 'lt' : ''}">${esc(t.name)}</b>${t.ages.includes(g) ? '<em>مقترح</em>' : ''}</button>`).join('')}</div>
+      <div class="themes">${list.map(t => `<button class="theme-tile ${cur === t.id && !k.themeColor && !k.themeBg ? 'on' : ''}" data-th="${t.id}" style="background:${t.bg}"><span>${t.runner}</span><b class="${t.dark ? 'lt' : ''}">${esc(t.name)}</b>${g && ageMatch(t.ages, g) ? '<em>مقترح</em>' : ''}</button>`).join('')}</div>
       <label class="f">أو خصّصه بنفسك</label>
       <div class="row"><label class="ph">🎨 لون<input type="color" id="thColor" value="${esc(k.themeColor || '#4aa8ff')}" style="width:34px;height:28px;border:0;background:none"></label>
         <label class="ph">🖼️ صورة خلفية<input type="file" accept="image/*" hidden id="thBg"></label>
@@ -731,6 +855,7 @@ function kidView() {
       if (!first && fresh.length) celebratePhone(fresh[0]);
     }
     $('#badges').innerHTML = badgesCard(k);
+    safeUpdate($('#rewards'), () => { const open = $('#wishForm') && !$('#wishForm').hidden; $('#rewards').innerHTML = rewardsCard(k); $('#wishBtn').onclick = () => { const w = $('#wishForm'); w.hidden = !w.hidden; if (!w.hidden) wishForm(w, k); }; if (open) { $('#wishForm').hidden = false; wishForm($('#wishForm'), k); } });
     const nb = session().asParent ? [] : newBadges(k.id, 'phone');
     if (nb.length) { const l = badgeLabel(nb[0]); const box = $('#celebrate'); box.innerHTML = `<div class="msg gold"><div class="e">${l.icon}</div><div class="t">${esc(l.title)}!</div><div class="s">${esc(l.text)}</div></div>`; box.hidden = false; box.style.pointerEvents = 'auto'; confetti(50); const close = () => { box.hidden = true; box.style.pointerEvents = ''; }; box.onclick = close; setTimeout(close, 7000); }
     const mine = sortedEntries().filter(e => e.kidId === k.id && e.status !== 'missed').slice(0, 30);
@@ -818,18 +943,19 @@ function parentView() {
     { id: 'approve', ic: '✅', label: 'الاعتماد' },
     { id: 'add', ic: '⭐', label: 'إضافة' },
     { id: 'goals', ic: '🎯', label: 'الأهداف' },
+    { id: 'rewards', ic: '🎁', label: 'المكافآت' },
     { id: 'history', ic: '📜', label: 'السجل' },
     { id: 'settings', ic: '⚙️', label: 'الإعدادات' },
   ];
   const drawTabs = () => {
-    const n = state.entries.filter(e => e.status === 'pending').length;
-    $('#tabs').innerHTML = tabs.map(t => `<button class="${ui.parentTab === t.id ? 'on' : ''}" data-t="${t.id}"><span class="ic">${t.ic}</span>${t.label}${t.id === 'approve' && n ? `<span class="badge">${n}</span>` : ''}</button>`).join('');
+    const n = state.entries.filter(e => e.status === 'pending').length; const nw = (state.config.wishes || []).filter(w => w.status === 'new').length;
+    $('#tabs').innerHTML = tabs.map(t => { const c = t.id === 'approve' ? n : t.id === 'rewards' ? nw : 0; return `<button class="${ui.parentTab === t.id ? 'on' : ''}" data-t="${t.id}"><span class="ic">${t.ic}</span>${t.label}${c ? `<span class="badge">${c}</span>` : ''}</button>`; }).join('');
     $$('#tabs button').forEach(b => b.onclick = () => { ui.parentTab = b.dataset.t; ui.confirmDel = null; mountTab(); });
   };
   let tabView = null;
   const mountTab = () => {
     drawTabs();
-    tabView = { approve: approveTab, add: addTab, goals: goalsTab, history: historyTab, settings: settingsTab }[ui.parentTab]($('#tab'), me);
+    tabView = { approve: approveTab, add: addTab, goals: goalsTab, rewards: rewardsTab, history: historyTab, settings: settingsTab }[ui.parentTab]($('#tab'), me);
     window.scrollTo(0, 0);
   };
   mountTab();
@@ -982,7 +1108,7 @@ function settingsTab(el) {
   d.levels = levels().map(l => ({ ...l }));
   let openCat = null; let leaveArmed = false;
   // هل البند يطلع لهالولد؟ (بالاسم، أو حسب العمر، أو للكل)
-  const effOn = (it, k) => { const g = ageGroup(Number(k.age)); return it.kids?.length ? it.kids.includes(k.id) : it.ages?.length ? (!g || it.ages.includes(g)) : true; };
+  const effOn = (it, k) => { const g = ageGroup(Number(k.age)); return it.kids?.length ? it.kids.includes(k.id) : ageMatch(it.ages, g); };
   const draw = () => {
     const mRow = m => { const i = d.members.indexOf(m); const img = safeImg(m.photo); const happy = safeImg(m.photoHappy); return `<div class="mcard">
       <div class="member-row">${avatarSel(m.avatar, `data-m="${i}" data-k="avatar"`)}
@@ -1044,10 +1170,6 @@ function settingsTab(el) {
         <label class="row small" style="margin-top:6px"><input type="checkbox" id="joker" ${(d.badges || {}).joker !== false ? 'checked' : ''}> 🃏 أسبوع جوكر بالشهر (مرض أو سفر) ما يكسر الاستمرارية</label></div>
       <div class="card"><h3 style="margin-top:0">🏅 رسائل التشجيع</h3><p class="small muted" style="margin-top:0">تظهر للطفل في جواله فقط حسب نقاط أسبوعه (من كم نقطة تبدأ)</p>
         ${d.levels.map((l, i) => `<div class="lvl-row"><input class="t icon" value="${esc(l.icon)}" data-l="${i}" data-k="icon"><input class="t" value="${esc(l.label)}" data-l="${i}" data-k="label"><input class="t" inputmode="numeric" value="${l.min}" data-l="${i}" data-k="min"></div>`).join('')}</div>
-      <div class="card"><h3 style="margin-top:0">🎁 المكافآت</h3><p class="small muted" style="margin-top:0">تظهر في أسفل الشاشة. (برنامج المكافآت الكامل بنضيفه بعدين)</p>
-        <label class="f">مكافأة الأسبوع</label><input class="t" id="rw" value="${esc(d.rewards.week)}" placeholder="مثال: طلعة آيسكريم 🍦">
-        <label class="f">مكافأة الشهر</label><input class="t" id="rm" value="${esc(d.rewards.month)}" placeholder="مثال: لعبة يختارها 🎮">
-        <label class="f">مكافأة السنة</label><input class="t" id="ry" value="${esc(d.rewards.year)}" placeholder="مثال: رحلة 🏝"></div>
       <button class="btn green block" id="saveCfg">حفظ الإعدادات 💾</button>
       <div class="card" style="margin-top:14px"><h3 style="margin-top:0">📺 رابط شاشة العرض</h3>
         <input class="t" readonly value="${esc(displayUrl)}" id="durl" style="direction:ltr">
@@ -1099,9 +1221,6 @@ function settingsTab(el) {
     $('#st', el).onchange = e => (d.settings.speakTime = e.target.value || '19:30');
     $('#so', el).onchange = e => (d.settings.speakOn = e.target.checked);
     $('#annNow', el).onclick = () => { store.saveConfig({ ...JSON.parse(JSON.stringify(state.config)), announceAt: Date.now() }).catch(fail); toast('📣 الشاشة بتتكلم الحين'); };
-    $('#rw', el).oninput = e => (d.rewards.week = e.target.value);
-    $('#rm', el).oninput = e => (d.rewards.month = e.target.value);
-    $('#ry', el).oninput = e => (d.rewards.year = e.target.value);
     $('#copy', el).onclick = () => { navigator.clipboard?.writeText(displayUrl).then(() => toast('انسخ ✅'), () => $('#durl').select()); };
     $('#backup', el).onclick = () => {
       const blob = new Blob([JSON.stringify({ config: state.config, entries: state.entries, projects: state.projects }, null, 2)], { type: 'application/json' });
@@ -1115,6 +1234,7 @@ function settingsTab(el) {
       if (d.members.some(m => m.role === 'parent' && !/^\d{4}$/.test(m.pin))) return toast('رمز الوالدين لازم ٤ أرقام');
       if (d.members.some(m => m.pin && !/^\d{4}$/.test(m.pin))) return toast('الرمز ٤ أرقام (أو فاضي للأبناء)');
       if (!d.categories.length) return toast('لازم مجال واحد على الأقل');
+      ['wishes', 'rewardPlan', 'rewards'].forEach(k => { if (state.config[k] !== undefined) d[k] = state.config[k]; });
       store.saveConfig(JSON.parse(JSON.stringify(d))).catch(fail);
       toast('انحفظت الإعدادات ✅');
       draw();
@@ -1278,8 +1398,8 @@ function displayView() {
   const drawFoot = () => {
     const recent = sortedEntries().filter(e => e.status === 'approved' && member(e.kidId) && e.score > 0).slice(0, 12);
     $('#tick').innerHTML = recent.length ? recent.map(e => { const k = member(e.kidId); const c = cat(e.catId); return e.star ? `<span class="tk-star">🌟 ${esc(k.name)}: ${esc(e.desc)} +${e.score}</span>` : `<span>${esc(k.avatar)} ${esc(k.name)} ⭐ +${e.score} ${esc(c.icon)} ${esc(e.desc || c.name)}</span>`; }).join('') : '<span>🌟 كل عمل حلو يحسب لك نقاط! 🌟</span>';
-    const r = state.config.rewards || {};
-    $('#rew').textContent = r.week ? `🎁 مكافأة الأسبوع: ${r.week}` : '';
+    const rp = rewardPlan(); const kind = ['week', 'month', 'season', 'year'].find(k => rp[k].length);
+    $('#rew').textContent = kind ? `🎁 مكافأة ${RP[kind]}: ${rp[kind].slice(0, 3).map(x => `${x.icon || ''} ${x.name}`).join(' · ')}` : '';
   };
 
   // نافذة الاحتفال (اعتماد جديد، متصدر جديد، رسالة اليوم، بطل الأسبوع)
