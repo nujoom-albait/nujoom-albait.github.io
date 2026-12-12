@@ -1,5 +1,5 @@
 // يحفظ نسخة من الصفحة في الجهاز عشان تفتح حتى لو النت مقطوع
-const CACHE = 'nujoom-v6';
+const CACHE = 'nujoom-v7';
 const SHELL = ['./icon-192.png', './', './index.html', './app.js', './templates.js', './style.css', './firebase-config.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {

@@ -315,7 +315,7 @@ function buildShowcase(pre) {
     const g = ageGroup(k.age);
     for (let w = W; w >= 0; w--) {
       const start = wk - w * 7 * day; const elapsed = w === 0 ? Math.max(1, Math.min(7, (now - wk) / day)) : 7;
-      const pct = w === 0 ? Math.min(0.97, 0.6 + elapsed * 0.06) : Math.min(1, 0.86 + (W - w) * 0.008 + ((ki + w) % 3) * 0.01);
+      const pct = w === 0 ? Math.min(0.97, 0.6 + elapsed * 0.06) : Math.min(1, 0.86 + (W - w) * 0.008 + (kidsM.length - ki) * 0.012);
       const perArea = Math.round(50 * pct);
       categories.forEach((c, ci) => {
         const its0 = c.items.filter(x => ageMatch(x.ages, g)); const its = its0.length ? its0 : c.items; let left = perArea; let j = 0;
@@ -2149,8 +2149,8 @@ function displayView() {
     <div class="d-foot"><span class="lbl">آخر الإنجازات</span><div class="ticker"><div class="track" id="tick"></div></div><span class="d-reward" id="rew"></span></div>
     <button class="icon-btn d-fs" id="fs">⛶ ملء الشاشة</button>
   </div>`;
-  $('#fs').onclick = () => { document.documentElement.requestFullscreen?.().catch(() => {}); speechSynthesis?.getVoices(); };
-  speechSynthesis?.getVoices?.();
+  $('#fs').onclick = () => { document.documentElement.requestFullscreen?.().catch(() => {}); window.speechSynthesis?.getVoices(); };
+  window.speechSynthesis?.getVoices?.();
 
   // المشاهد تتبدل: السباق (الأساسي)، المجالات، المشاريع، وأول يوم في الأسبوع: بطل الأسبوع الماضي
   const fixed = location.hash.split('/')[1];
@@ -2184,7 +2184,7 @@ function displayView() {
     const st = statsCache[kidId] || (statsCache[kidId] = badgeStats(kidId));
     const a = area === 'all' ? st.overall : st.areas[area]; if (!a || !a.liveStreak) return '';
     const size = Math.min(1 + a.liveStreak * 0.12, 2.2);
-    return small ? (a.liveStreak >= 2 ? `<i class="cb-flame" style="font-size:${(1.6 * size).toFixed(1)}vh">🔥</i>` : '') : ` <span class="pod-flame" style="font-size:${(2.6 * size).toFixed(1)}vh">🔥<small>${a.liveStreak}</small></span>`;
+    return small ? (a.liveStreak >= 2 ? `<i class="cb-flame" style="font-size:${(1.6 * size).toFixed(1)}cqh">🔥</i>` : '') : ` <span class="pod-flame" style="font-size:${(2.6 * size).toFixed(1)}cqh">🔥<small>${a.liveStreak}</small></span>`;
   };
   // المشهد الأساسي: فوق منصة التتويج (المجموع الكلي)، وتحت بارات كل مجال جنب بعض
   const drawMain = () => {
@@ -2227,7 +2227,7 @@ function displayView() {
         ${ps.length ? ps.map(p => { const pct = projectPct(p); const ws = weekStepOf(p); return `<div class="dproj">
           <div class="dp-top"><span>${esc(p.icon || '🎯')} ${esc(p.title)}</span><b>${pct}%</b></div>
           <div class="dp-bar"><span style="width:${pct}%;background:${esc(m.color)}"></span></div>
-          ${ws ? `<div class="dp-week">📌 هالأسبوع: ${esc(ws.title)}</div>` : ''}</div>`; }).join('') : '<div class="muted small" style="text-align:center;padding:2vh 0">🌱 مشاريع جاية قريب</div>'}
+          ${ws ? `<div class="dp-week">📌 هالأسبوع: ${esc(ws.title)}</div>` : ''}</div>`; }).join('') : '<div class="muted small" style="text-align:center;padding:2cqh 0">🌱 مشاريع جاية قريب</div>'}
       </div>`; }).join('')}</div>`;
   };
   const drawLeague = () => {
