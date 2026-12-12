@@ -488,3 +488,36 @@ body.display-mode { background: linear-gradient(180deg, #7fd3ff 0%, #b8ecff 50%,
 .show-banner button { border: 0; background: #fff; color: #5a3fd6; border-radius: 999px; padding: 4px 12px; font-weight: 800; margin-inline-start: 6px; }
 .display-mode .show-banner { display: none; }
 .show-choice { background: linear-gradient(135deg, #7b5cff, #b18cff); color: #fff; }
+
+/* التقويم والمناسبات */
+.cal-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.cal-row .grow { display: flex; flex-direction: column; }
+.cal-row small { color: #8a7350; font-size: 12px; }
+.cal-row em { font-style: normal; font-size: 12px; font-weight: 800; color: var(--accent-dark); white-space: nowrap; }
+.cal-row .icon-btn { box-shadow: none; padding: 2px 8px; }
+.cal-ic { font-size: 22px; }
+.cal-today { background: #fff3d6; border-radius: 12px; padding: 8px 12px; font-weight: 800; margin-bottom: 6px; }
+.cal-card.mood-calm .cal-today { background: #2d3142; color: #fff; }
+.cal-pack { margin: 6px 0; }
+.prayer-pill { background: #e9f6ff; color: #1d5f8c; border-radius: 999px; padding: 6px 14px; font-weight: 800; text-align: center; margin-bottom: 12px; }
+.d-prayer { margin-top: .6vh; font-weight: 800; font-size: 2.2vh; }
+.d-prayer small { display: block; font-size: 1.6vh; opacity: .8; }
+.d-occ { z-index: 1; display: flex; justify-content: center; gap: 2vw; flex-wrap: wrap; }
+.d-occ:empty { display: none; }
+.d-occ span { background: rgba(255,255,255,.9); border-radius: 999px; padding: .6vh 1.6vw; font-size: 2.4vh; font-weight: 800; box-shadow: 0 .4vh 1vh rgba(0,0,0,.08); }
+.d-occ .occ-now { background: linear-gradient(90deg, #ffd25a, #ff9f43); color: #fff; }
+/* مزاج الشاشة */
+.display.mood-calm { background: linear-gradient(180deg, #2d3142, #4f5d75) !important; color: #f2f2f2; filter: saturate(.55); }
+.display.mood-calm .clouds, .display.mood-calm .confetti { display: none !important; }
+.display.mood-calm .d-occ .occ-now { background: #111; color: #fff; }
+.display.mood-calm .cel-deco, .display.mood-calm .crown { display: none !important; }
+.display.mood-festive::before, .display.mood-birthday::before { content: '🎈 🎉 🎊 ✨ 🎈 🎉 🎊 ✨ 🎈 🎉 🎊 ✨'; position: absolute; top: 0; left: 0; right: 0; text-align: center; font-size: 3vh; letter-spacing: 3vw; opacity: .7; animation: floaty 6s ease-in-out infinite; pointer-events: none; }
+.display.mood-ramadan { background: linear-gradient(180deg, #1b2a49, #3b4f7d) !important; color: #fff; }
+.display.mood-ramadan::before { content: '🌙 🏮 ⭐ 🏮 🌙 🏮 ⭐ 🏮 🌙'; position: absolute; top: 0; left: 0; right: 0; text-align: center; font-size: 3vh; letter-spacing: 4vw; animation: floaty 7s ease-in-out infinite; pointer-events: none; }
+.display.mood-spiritual { background: linear-gradient(180deg, #24324f, #5a6f99) !important; color: #fff; }
+.display.mood-exam .d-occ .occ-now, .display.mood-prexam .d-occ .occ-now { background: linear-gradient(90deg, #4aa8ff, #7b5cff); }
+@keyframes floaty { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(.8vh); } }
+.display.mood-calm .decor, .display.mood-calm .crown { display: none !important; }
+.d-occ span { color: #3a2a10; }
+.nt-row { margin: 6px 0; }
+.nt-row.off { opacity: .55; }

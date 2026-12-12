@@ -302,7 +302,11 @@ function buildShowcase(pre) {
     title: pre.title, members, categories, values: t.values,
     settings: { weekStart: 5, maxPoints: 10, weeklyTarget: 400, period: 'week', scoring: 'self', remindedPct: 50, defaultPts: 10, speakOn: true, speakTime: '19:30' },
     badges: { good: 80, tiers: [3, 6, 12], delta: 5, weeks: 3, hold: 90, joker: true }, levels: DEFAULT_LEVELS, rewards: { week: '', month: '', year: '' }, template: 'nujoom',
+    profile: { city: pre.city || 'ahsa', madhhab: pre.madhhab || 'shia' },
   };
+  { const t0 = ymd(now); const ev = (dd, n, title, type) => ({ id: id('ev'), title, start: addDays(t0, dd), end: addDays(t0, dd + n - 1), type, icon: CAL_TYPES[type].icon, source: 'manual' });
+    config.calendar = { packs: { islamic: true, ahlulbayt: (pre.madhhab || 'shia') === 'shia', school: true, birthdays: true }, hijriOffset: 0, feeds: [],
+      events: [ev(1, 1, 'زيارة بيت الجد 🏡', 'other'), ev(6, 1, 'طلعة البر والكشتة 🏕️', 'trip'), ev(29, 4, 'سفرة العائلة ✈️', 'trip')] }; }
   const kidsM = members.filter(m => m.role === 'kid'); const parentsM = members.filter(m => m.role === 'parent');
   const wk = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() - 5 + 7) % 7)); return d.getTime(); })();
   const entries = []; const W = 15;
@@ -380,6 +384,316 @@ function endShowcase() {
   Object.keys(localStorage).filter(k => /^nj_(demo_(config|entries|projects|leagues|devices)$|badges_|seen_star_|showcase$|session$)/.test(k)).forEach(k => localStorage.removeItem(k));
   localStorage.setItem('nj_showcase_done', '1');
   location.hash = ''; location.reload();
+}
+
+// ---------- التقويم والمناسبات ----------
+// مصادر: مناسبات يدوية، أعياد ميلاد الأبناء، مكتبة هجرية (أم القرى + تعديل أيام لكل عائلة)، التقويم الدراسي، وتقاويم iCal (رابط أو ملف)
+const CAL_TYPES = {
+  festive: { icon: '🎉', label: 'فرحة وعيد' }, ramadan: { icon: '🌙', label: 'رمضان' }, spiritual: { icon: '🤲', label: 'ليالي عبادة' },
+  calm: { icon: '🖤', label: 'وفاة / حزن (هدوء)' }, exam: { icon: '📚', label: 'اختبارات' }, holiday: { icon: '🏖️', label: 'إجازة' },
+  trip: { icon: '✈️', label: 'طلعة / سفرة' }, birthday: { icon: '🎂', label: 'عيد ميلاد' }, other: { icon: '📌', label: 'مناسبة' },
+};
+// m: الشهر الهجري، d: اليوم، n: كم يوم
+const HIJRI_PACKS = {
+  islamic: { name: 'مناسبات إسلامية عامة', list: [
+    { m: 1, d: 1, title: 'رأس السنة الهجرية', icon: '🗓️', type: 'other' },
+    { m: 9, d: 1, n: 30, title: 'شهر رمضان المبارك', icon: '🌙', type: 'ramadan' },
+    { m: 10, d: 1, n: 3, title: 'عيد الفطر المبارك', icon: '🎉', type: 'festive' },
+    { m: 12, d: 9, title: 'يوم عرفة', icon: '🤲', type: 'spiritual' },
+    { m: 12, d: 10, n: 4, title: 'عيد الأضحى المبارك', icon: '🐑', type: 'festive' },
+  ] },
+  ahlulbayt: { name: 'مناسبات أهل البيت عليهم السلام', list: [
+    { m: 1, d: 1, n: 10, title: 'عشرة محرم', icon: '🏴', type: 'calm' },
+    { m: 1, d: 10, title: 'ذكرى عاشوراء', icon: '🏴', type: 'calm' },
+    { m: 2, d: 20, title: 'أربعين الإمام الحسين (ع)', icon: '🏴', type: 'calm' },
+    { m: 2, d: 28, title: 'وفاة النبي (ص) والإمام الحسن (ع)', icon: '🖤', type: 'calm' },
+    { m: 3, d: 17, title: 'مولد النبي (ص) والإمام الصادق (ع)', icon: '🌹', type: 'festive' },
+    { m: 6, d: 3, title: 'ذكرى وفاة السيدة الزهراء (ع)', icon: '🖤', type: 'calm' },
+    { m: 6, d: 20, title: 'مولد السيدة الزهراء (ع)', icon: '🌸', type: 'festive' },
+    { m: 7, d: 13, title: 'مولد الإمام علي (ع)', icon: '🌟', type: 'festive' },
+    { m: 7, d: 27, title: 'المبعث النبوي الشريف', icon: '✨', type: 'festive' },
+    { m: 8, d: 3, title: 'مولد الإمام الحسين (ع)', icon: '🌹', type: 'festive' },
+    { m: 8, d: 15, title: 'مولد الإمام المهدي (عج)', icon: '🌟', type: 'festive' },
+    { m: 9, d: 15, title: 'مولد الإمام الحسن (ع)', icon: '🌙', type: 'festive' },
+    { m: 9, d: 19, title: 'ليلة القدر الأولى', icon: '🤲', type: 'spiritual' },
+    { m: 9, d: 21, title: 'ليلة القدر · ذكرى استشهاد الإمام علي (ع)', icon: '🖤', type: 'calm' },
+    { m: 9, d: 23, title: 'ليلة القدر الكبرى', icon: '🤲', type: 'spiritual' },
+    { m: 12, d: 18, title: 'عيد الغدير الأغر', icon: '🎉', type: 'festive' },
+  ] },
+};
+// التقويم الدراسي السعودي ١٤٤٨ (من إعلانات وزارة التعليم؛ تواريخ الاختبارات تقريبية وتنعدل)
+const SCHOOL_1448 = [
+  { start: '2026-08-23', end: '2026-08-23', title: 'بداية العام الدراسي', icon: '🎒', type: 'other' },
+  { start: '2026-09-23', end: '2026-09-26', title: 'إجازة اليوم الوطني', icon: '🇸🇦', type: 'holiday' },
+  { start: '2026-11-20', end: '2026-11-28', title: 'إجازة الخريف', icon: '🍂', type: 'holiday' },
+  { start: '2026-12-27', end: '2027-01-07', title: 'اختبارات الفصل الأول (تقريبي)', icon: '📚', type: 'exam' },
+  { start: '2027-01-08', end: '2027-01-16', title: 'إجازة منتصف العام', icon: '🏖️', type: 'holiday' },
+  { start: '2027-02-19', end: '2027-02-22', title: 'إجازة يوم التأسيس', icon: '🇸🇦', type: 'holiday' },
+  { start: '2027-02-26', end: '2027-03-13', title: 'إجازة عيد الفطر', icon: '🏖️', type: 'holiday' },
+  { start: '2027-05-07', end: '2027-05-22', title: 'إجازة عيد الأضحى', icon: '🏖️', type: 'holiday' },
+  { start: '2027-06-06', end: '2027-06-24', title: 'اختبارات نهاية العام (تقريبي)', icon: '📚', type: 'exam' },
+  { start: '2027-06-25', end: '2027-08-21', title: 'الإجازة الصيفية', icon: '☀️', type: 'holiday' },
+];
+const ymd = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const addDays = (s, n) => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() + n); return ymd(d); };
+const daysBetween = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
+const HFMT = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', { day: 'numeric', month: 'numeric' });
+const hijriMD = s => { const p = HFMT.formatToParts(new Date(s + 'T12:00')); return { m: +p.find(x => x.type === 'month').value, d: +p.find(x => x.type === 'day').value }; };
+const calCfg = () => ({ events: [], packs: { islamic: true, ahlulbayt: false, school: true, birthdays: true }, hijriOffset: 0, feeds: [], ...(state.config?.calendar || {}) });
+function guessType(title) {
+  const t = title || '';
+  return /وفاة|استشهاد|عاشوراء|محرم|أربعين|شهادة/.test(t) ? 'calm' : /رمضان/.test(t) ? 'ramadan' : /القدر|عرفة/.test(t) ? 'spiritual' : /عيد|مولد|ميلاد|الغدير|المبعث|زواج|فرح/.test(t) ? 'festive'
+    : /اختبار|امتحان/.test(t) ? 'exam' : /إجازة|اجازة|عطلة/.test(t) ? 'holiday' : /رحلة|سفر|طلعة/.test(t) ? 'trip' : 'other';
+}
+// كل المناسبات بين يومين (نصوص YYYY-MM-DD)
+function calEvents(from, to) {
+  const c = calCfg(); const out = [];
+  const inRange = e => e.end >= from && e.start <= to;
+  (c.events || []).forEach(e => { const x = { ...e, end: e.end || e.start }; if (inRange(x)) out.push(x); });
+  if (c.packs.school) SCHOOL_1448.forEach(e => { if (inRange(e) && !(c.hidden || []).includes('school:' + e.start)) out.push({ ...e, source: 'school', id: 'school:' + e.start }); });
+  if (c.packs.birthdays) kids().forEach(k => { if (!k.birth) return; for (const y of [+from.slice(0, 4), +from.slice(0, 4) + 1]) { const s = `${y}${k.birth.slice(4)}`; if (s >= from && s <= to) out.push({ id: 'bd:' + k.id + y, start: s, end: s, title: `عيد ميلاد ${k.name} 🎂`, icon: '🎂', type: 'birthday', kidId: k.id, source: 'birthday' }); } });
+  const packs = Object.entries(HIJRI_PACKS).filter(([k]) => c.packs[k]);
+  if (packs.length) {
+    const off = Number(c.hijriOffset) || 0;
+    for (let s = addDays(from, -30); s <= to; s = addDays(s, 1)) {
+      const h = hijriMD(addDays(s, -off));
+      packs.forEach(([pk, p]) => p.list.forEach(o => { if (o.m === h.m && o.d === h.d) { const e = { id: `h:${pk}:${o.m}-${o.d}:${s}`, start: s, end: addDays(s, (o.n || 1) - 1), title: o.title, icon: o.icon, type: o.type, source: 'hijri' }; if (inRange(e) && !(c.hidden || []).includes(`h:${pk}:${o.m}-${o.d}`)) out.push(e); } }));
+    }
+  }
+  return out.sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+}
+const MOOD_RANK = ['calm', 'birthday', 'festive', 'exam', 'spiritual', 'ramadan', 'holiday', 'trip', 'other'];
+// مزاج اليوم: الحزن له الأولوية (ما في احتفالات)، بعدين الفرح...
+function todayMood() {
+  const t = ymd(Date.now()); const today = calEvents(t, t);
+  const soon = calEvents(addDays(t, 1), addDays(t, 21)).filter(e => e.start > t);
+  const pick = today.slice().sort((a, b) => MOOD_RANK.indexOf(a.type) - MOOD_RANK.indexOf(b.type))[0] || null;
+  const examSoon = soon.find(e => e.type === 'exam');
+  return { today, pick, mood: pick?.type || (examSoon && daysBetween(t, examSoon.start) <= 7 ? 'prexam' : null), next: soon[0] || null, examSoon, soon };
+}
+const MOOD_TEXT = {
+  calm: e => `${e.icon} ${e.title} · عظّم الله أجورنا وأجوركم`,
+  festive: e => `${e.icon} ${e.title} · كل عام وأنتم بخير 🎉`,
+  birthday: e => `🎂 ${e.title} · الله يحفظه ويسعده`,
+  ramadan: e => `🌙 ${e.title} · اليوم ${hijriMD(ymd(Date.now())).d} · رمضان كريم`,
+  spiritual: e => `🤲 ${e.title} · لا تنسونا من الدعاء`,
+  exam: e => `📚 ${e.title} · بالتوفيق يا أبطال! ذاكروا وناموا بدري 💪`,
+  holiday: e => `${e.icon} ${e.title} · إجازة سعيدة! استمتعوا ولا تنسون المبادرات 😄`,
+  trip: e => `${e.icon} ${e.title} · رحلة سعيدة!`,
+  other: e => `${e.icon} ${e.title}`,
+};
+function moodLine(m) {
+  if (m.pick) return MOOD_TEXT[m.pick.type](m.pick);
+  if (m.mood === 'prexam') return `📚 باقي ${daysBetween(ymd(Date.now()), m.examSoon.start)} أيام على ${m.examSoon.title}. يلا نستعد! 💪`;
+  return '';
+}
+const countdown = e => { const n = daysBetween(ymd(Date.now()), e.start); return n === 1 ? 'بكرة' : n === 2 ? 'بعد بكرة' : `باقي ${n} أيام`; };
+const fmtDay = s => new Date(s + 'T12:00').toLocaleDateString('ar-SA-u-ca-gregory-nu-latn', { weekday: 'short', day: 'numeric', month: 'short' });
+const fmtHijri = s => new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long' }).format(new Date(s + 'T12:00'));
+
+// قراءة ملف أو رابط iCal (Google / Apple / Outlook وغيرها)
+function parseICS(text) {
+  const lines = text.replace(/\r?\n[ \t]/g, '').split(/\r?\n/); const evs = []; let cur = null;
+  const dt = v => { const m = /^(\d{4})(\d{2})(\d{2})/.exec(v || ''); return m ? `${m[1]}-${m[2]}-${m[3]}` : null; };
+  const unesc = v => v.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1');
+  for (const l of lines) {
+    if (l === 'BEGIN:VEVENT') cur = {};
+    else if (l === 'END:VEVENT') { if (cur?.start && cur.title) evs.push(cur); cur = null; }
+    else if (cur) {
+      const i = l.indexOf(':'); if (i < 0) continue; const key = l.slice(0, i).split(';')[0].toUpperCase(); const val = l.slice(i + 1);
+      if (key === 'SUMMARY') cur.title = unesc(val).slice(0, 80);
+      else if (key === 'DTSTART') { cur.start = dt(val); cur.allDay = /VALUE=DATE/.test(l) || /^\d{8}$/.test(val); }
+      else if (key === 'DTEND') cur.endRaw = dt(val);
+      else if (key === 'RRULE' && /FREQ=YEARLY/.test(val)) cur.yearly = true;
+    }
+  }
+  return evs.map(e => ({ title: e.title, start: e.start, end: e.endRaw ? (e.allDay && e.endRaw > e.start ? addDays(e.endRaw, -1) : e.endRaw) : e.start, yearly: e.yearly }));
+}
+function icsToEvents(list, src) {
+  const t = ymd(Date.now()); const from = addDays(t, -7), to = addDays(t, 400); const out = [];
+  list.forEach(e => {
+    const span = Math.max(0, daysBetween(e.start, e.end || e.start));
+    const add = s => { const end = addDays(s, span); if (end >= from && s <= to) { const type = guessType(e.title); out.push({ id: uid('ev'), title: e.title, start: s, end, type, icon: CAL_TYPES[type].icon, source: src }); } };
+    if (e.yearly) for (const y of [+t.slice(0, 4), +t.slice(0, 4) + 1]) add(`${y}${e.start.slice(4)}`); else add(e.start);
+  });
+  return out.slice(0, 300);
+}
+
+// بطاقة "جاي قريب" للأبناء
+function calendarCard() {
+  const m = todayMood(); const line = moodLine(m); const up = m.soon.slice(0, 5);
+  if (!line && !up.length) return '';
+  return `<div class="card cal-card mood-${m.mood || 'none'}"><h3 style="margin-top:0">📅 مناسباتنا</h3>
+    ${line ? `<div class="cal-today">${esc(line)}</div>` : ''}
+    ${up.map(e => `<div class="cal-row"><span class="cal-ic">${esc(e.icon || '📌')}</span><span class="grow"><b>${esc(e.title)}</b><small>${fmtDay(e.start)}${e.end !== e.start ? ' ← ' + fmtDay(e.end) : ''}</small></span><em>${countdown(e)}</em></div>`).join('')}</div>`;
+}
+
+// تبويب التقويم للوالدين
+function calendarTab(el) {
+  const f = { title: '', start: ymd(Date.now()), end: '', type: 'trip', url: '' };
+  const save = fn => saveFresh(c => { c.calendar = JSON.parse(JSON.stringify(calCfg())); fn(c.calendar); }).then(draw);
+  const draw = () => {
+    const c = calCfg(); const t = ymd(Date.now()); const list = calEvents(t, addDays(t, 120));
+    el.innerHTML = `
+      <div class="card"><h3 style="margin-top:0">📅 جاي في الأيام الجاية</h3>
+        ${list.length ? list.slice(0, 40).map(e => `<div class="cal-row"><span class="cal-ic">${esc(e.icon || '📌')}</span><span class="grow"><b>${esc(e.title)}</b><small>${fmtDay(e.start)}${e.end !== e.start ? ' ← ' + fmtDay(e.end) : ''} · ${fmtHijri(e.start)} · ${CAL_TYPES[e.type]?.label || ''}</small></span>
+          ${e.start <= t ? '<em>اليوم</em>' : `<em>${countdown(e)}</em>`}${e.source === 'birthday' ? '' : `<button class="icon-btn" data-evdel="${esc(e.id)}" title="حذف أو إخفاء">✕</button>`}</div>`).join('') : '<p class="small muted">ما في مناسبات قريبة.</p>'}</div>
+      <div class="card"><h3 style="margin-top:0">➕ أضف مناسبة</h3>
+        <input class="t" id="evT" placeholder="مثال: طلعة البر، سفرة الأحساء، زواج خالو" value="${esc(f.title)}">
+        <div class="row" style="margin-top:6px"><label class="grow small">من<input class="t" type="date" id="evS" value="${esc(f.start)}"></label><label class="grow small">إلى (اختياري)<input class="t" type="date" id="evE" value="${esc(f.end)}"></label></div>
+        <div class="kidpick small" style="margin-top:8px">${Object.entries(CAL_TYPES).filter(([k]) => k !== 'birthday').map(([k, v]) => `<button class="${f.type === k ? 'on' : ''}" data-evty="${k}">${v.icon} ${v.label}</button>`).join('')}</div>
+        <button class="btn green block" id="evAdd" style="margin-top:10px">إضافة</button></div>
+      <div class="card"><h3 style="margin-top:0">📚 مكتبة المناسبات</h3>
+        ${[['islamic', HIJRI_PACKS.islamic.name + ' (رمضان، الأعياد، عرفة)'], ['ahlulbayt', HIJRI_PACKS.ahlulbayt.name + ' (المواليد، الوفيات، محرم، ليالي القدر، الغدير)'], ['school', 'التقويم الدراسي ١٤٤٨ (الإجازات والاختبارات)'], ['birthdays', 'أعياد ميلاد الأبناء']].map(([k, n]) => `<label class="row small cal-pack"><input type="checkbox" data-pack="${k}" ${c.packs[k] ? 'checked' : ''}> ${n}</label>`).join('')}
+        <div class="bset"><label>تعديل التاريخ الهجري (حسب رؤية الهلال عندكم)</label><button class="btn ghost sm" data-hoff="-1">−</button><b>${c.hijriOffset > 0 ? '+' : ''}${c.hijriOffset || 0}</b><button class="btn ghost sm" data-hoff="1">+</button><span>يوم</span></div>
+        <p class="small muted">التواريخ الهجرية حسب تقويم أم القرى. لو عندكم الشهر بدأ بعده بيوم، اضغط +.</p></div>
+      <div class="card"><h3 style="margin-top:0">🔗 ربط تقويم</h3>
+        <p class="small muted" style="margin-top:0">تقدر تربط تقويم Google أو Apple أو Outlook أو أي تقويم له رابط iCal (ينتهي بـ .ics).<br>في تقويم Google: الإعدادات ← اختار التقويم ← «العنوان السري بتنسيق iCal».</p>
+        <div class="row"><input class="t grow" id="feedUrl" placeholder="https://…/basic.ics" style="direction:ltr" value="${esc(f.url)}"><button class="btn blue sm" id="feedAdd">ربط</button></div>
+        <label class="btn ghost sm" style="margin-top:8px;display:inline-block">📄 أو ارفع ملف .ics<input type="file" accept=".ics,text/calendar" hidden id="icsFile"></label>
+        ${(c.feeds || []).map(x => `<div class="cal-row"><span class="cal-ic">🔗</span><span class="grow"><b>${esc(x.name)}</b><small>${x.count || 0} مناسبة · آخر تحديث ${x.at ? fmtDay(ymd(x.at)) : '-'}</small></span>${x.url ? `<button class="btn ghost sm" data-fsync="${esc(x.id)}">تحديث</button>` : ''}<button class="icon-btn" data-fdel="${esc(x.id)}">✕</button></div>`).join('')}</div>`;
+    $('#evT', el).oninput = e => (f.title = e.target.value);
+    $('#evS', el).onchange = e => (f.start = e.target.value);
+    $('#evE', el).onchange = e => (f.end = e.target.value);
+    $('#feedUrl', el).oninput = e => (f.url = e.target.value.trim());
+    $$('[data-evty]', el).forEach(b => b.onclick = () => { f.type = b.dataset.evty; draw(); });
+    $('#evAdd', el).onclick = () => {
+      if (!f.title.trim()) return toast('اكتب اسم المناسبة'); if (!f.start) return toast('اختار التاريخ');
+      const end = f.end && f.end >= f.start ? f.end : f.start;
+      save(cc => { cc.events.push({ id: uid('ev'), title: f.title.trim(), start: f.start, end, type: f.type, icon: CAL_TYPES[f.type].icon, source: 'manual' }); });
+      f.title = ''; f.end = ''; toast('انضافت 📅');
+    };
+    $$('[data-evdel]', el).forEach(b => b.onclick = () => { const id = b.dataset.evdel; save(cc => { if (/^(h:|school:)/.test(id)) { const key = id.startsWith('h:') ? id.split(':').slice(0, 3).join(':') : id; cc.hidden = [...(cc.hidden || []), key]; } else cc.events = cc.events.filter(x => x.id !== id); }); });
+    $$('[data-pack]', el).forEach(i => i.onchange = () => save(cc => { cc.packs[i.dataset.pack] = i.checked; }));
+    $$('[data-hoff]', el).forEach(b => b.onclick = () => save(cc => { cc.hijriOffset = clamp((Number(cc.hijriOffset) || 0) + Number(b.dataset.hoff), -2, 2); }));
+    const importList = (evs, name, url, id = uid('fd')) => save(cc => {
+      cc.events = cc.events.filter(x => x.source !== 'feed:' + id).concat(icsToEvents(evs, 'feed:' + id));
+      const n = cc.events.filter(x => x.source === 'feed:' + id).length;
+      cc.feeds = (cc.feeds || []).filter(x => x.id !== id).concat([{ id, name, url: url || '', count: n, at: Date.now() }]);
+    });
+    const fetchFeed = async (url, id) => {
+      const u = url.replace(/^webcal:\/\//i, 'https://');
+      try { const r = await fetch(u); if (!r.ok) throw new Error(r.status); const txt = await r.text(); const evs = parseICS(txt); if (!evs.length) throw new Error('empty');
+        const name = (/X-WR-CALNAME:(.*)/.exec(txt)?.[1] || new URL(u).hostname).trim().slice(0, 40); await importList(evs, name, u, id); toast(`✅ انربط: ${evs.length} مناسبة`); f.url = '';
+      } catch (e) { console.warn(e); toast('هالرابط ما يسمح بالقراءة المباشرة. نزّل التقويم كملف .ics وارفعه هنا', 6000); }
+    };
+    $('#feedAdd', el).onclick = () => { if (!/^(https?|webcal):\/\//i.test(f.url)) return toast('الصق رابط التقويم'); fetchFeed(f.url); };
+    $$('[data-fsync]', el).forEach(b => b.onclick = () => { const x = calCfg().feeds.find(y => y.id === b.dataset.fsync); if (x) fetchFeed(x.url, x.id); });
+    $$('[data-fdel]', el).forEach(b => b.onclick = () => save(cc => { cc.events = cc.events.filter(x => x.source !== 'feed:' + b.dataset.fdel); cc.feeds = cc.feeds.filter(x => x.id !== b.dataset.fdel); }));
+    $('#icsFile', el).onchange = async e => { const file = e.target.files[0]; if (!file) return; const evs = parseICS(await file.text()); if (!evs.length) return toast('ما لقينا مناسبات في الملف'); await importList(evs, file.name.replace(/\.ics$/i, ''), ''); toast(`✅ انضافت ${evs.length} مناسبة`); };
+  };
+  draw();
+  return { update() { safeUpdate(el, draw); } };
+}
+// ---------- المدينة والمذهب وأوقات الصلاة ----------
+const CITIES = [
+  ['riyadh', 'الرياض', 24.7136, 46.6753, 3], ['jeddah', 'جدة', 21.4858, 39.1925, 3, 'hajj'], ['makkah', 'مكة المكرمة', 21.3891, 39.8579, 3, 'hajj'],
+  ['madinah', 'المدينة المنورة', 24.5247, 39.5692, 3, 'hajj'], ['taif', 'الطائف', 21.2703, 40.4158, 3, 'hajj'], ['dammam', 'الدمام', 26.4207, 50.0888, 3],
+  ['khobar', 'الخبر', 26.2172, 50.1971, 3], ['ahsa', 'الأحساء', 25.3833, 49.5833, 3], ['qatif', 'القطيف', 26.5196, 50.0115, 3], ['jubail', 'الجبيل', 27.0174, 49.6225, 3],
+  ['qassim', 'القصيم', 26.3592, 43.9818, 3], ['hail', 'حائل', 27.5114, 41.7208, 3], ['tabuk', 'تبوك', 28.3835, 36.5662, 3], ['abha', 'أبها', 18.2164, 42.5053, 3],
+  ['jazan', 'جازان', 16.8892, 42.5511, 3], ['najran', 'نجران', 17.5656, 44.2289, 3], ['kuwait', 'الكويت', 29.3759, 47.9774, 3], ['manama', 'المنامة', 26.2285, 50.586, 3],
+  ['doha', 'الدوحة', 25.2854, 51.531, 3], ['dubai', 'دبي', 25.2048, 55.2708, 4], ['abudhabi', 'أبوظبي', 24.4539, 54.3773, 4], ['muscat', 'مسقط', 23.588, 58.3829, 4],
+].map(([id, name, lat, lng, tz, tag]) => ({ id, name, lat, lng, tz, tag }));
+const MADHHAB = { shia: 'شيعي (جعفري)', sunni: 'سني' };
+const profile = () => { const p = state.config?.profile || {}; const c = CITIES.find(x => x.id === p.city); return { madhhab: p.madhhab || '', city: p.city || '', ...(c ? { lat: c.lat, lng: c.lng, tz: c.tz, cityName: c.name, tag: c.tag } : { lat: p.lat, lng: p.lng, tz: p.tz ?? 3, cityName: p.cityName || '' }) }; };
+const citySelect = (v, attr) => `<select class="t" ${attr}><option value="">اختار المدينة…</option>${CITIES.map(c => `<option value="${c.id}" ${c.id === v ? 'selected' : ''}>${c.name}</option>`).join('')}</select>`;
+// حساب أوقات الصلاة محليًا: الجعفري (فجر ١٦°، مغرب ٤°، عشاء ١٤°) وأم القرى (فجر ١٨.٥°، العشاء بعد المغرب بـ ٩٠ دقيقة، ١٢٠ في رمضان)
+function prayerTimes(date = new Date()) {
+  const p = profile(); if (p.lat == null || p.lng == null) return null;
+  const rad = x => x * Math.PI / 180, deg = x => x * 180 / Math.PI;
+  const y = date.getFullYear(), m = date.getMonth() + 1, d = date.getDate();
+  const A = Math.floor((14 - m) / 12), Y = y + 4800 - A, M = m + 12 * A - 3;
+  const jd = d + Math.floor((153 * M + 2) / 5) + 365 * Y + Math.floor(Y / 4) - Math.floor(Y / 100) + Math.floor(Y / 400) - 32045 - p.lng / 360;
+  const D = jd - 2451545.0, g = rad(357.529 + 0.98560028 * D), q = 280.459 + 0.98564736 * D;
+  const L = rad(q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)), e = rad(23.439 - 0.00000036 * D);
+  const RA = deg(Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L))) / 15, dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const fix = h => ((h % 24) + 24) % 24; let EqT = (((q % 360) + 360) % 360) / 15 - fix(RA); if (EqT > 12) EqT -= 24; if (EqT < -12) EqT += 24;
+  const lat = rad(p.lat); const noon = 12 + p.tz - p.lng / 15 - EqT;
+  const T = a => deg(Math.acos((-Math.sin(rad(a)) - Math.sin(dec) * Math.sin(lat)) / (Math.cos(dec) * Math.cos(lat)))) / 15;
+  const asrA = Math.atan(1 / (1 + Math.tan(Math.abs(lat - dec))));
+  const asr = noon + deg(Math.acos((Math.sin(asrA) - Math.sin(dec) * Math.sin(lat)) / (Math.cos(dec) * Math.cos(lat)))) / 15;
+  const sunrise = noon - T(0.833), sunset = noon + T(0.833); const shia = p.madhhab === 'shia';
+  const ramadan = hijriMD(ymd(date)).m === 9;
+  const t = { fajr: noon - T(shia ? 16 : 18.5), sunrise, dhuhr: noon + (shia ? 0 : 1 / 60), asr, maghrib: shia ? noon + T(4) : sunset + 1 / 60 };
+  t.isha = shia ? noon + T(14) : t.maghrib + (ramadan ? 2 : 1.5);
+  const at = h => { const x = new Date(date); x.setHours(0, 0, 0, 0); return x.getTime() + Math.round(h * 60) * 60000 + (-(x.getTimezoneOffset() / 60) - p.tz) * 3600e3; };
+  return Object.fromEntries(Object.entries(t).map(([k, h]) => [k, at(h)]));
+}
+const PRAYER_NAMES = { fajr: 'الفجر', sunrise: 'الشروق', dhuhr: 'الظهر', asr: 'العصر', maghrib: 'المغرب', isha: 'العشاء' };
+function nextPrayer(now = Date.now()) {
+  const t = prayerTimes(new Date(now)); if (!t) return null;
+  const k = Object.keys(t).find(x => x !== 'sunrise' && t[x] > now);
+  if (k) return { key: k, name: PRAYER_NAMES[k], at: t[k], times: t };
+  const t2 = prayerTimes(new Date(now + 864e5)); return { key: 'fajr', name: PRAYER_NAMES.fajr, at: t2.fajr, times: t };
+}
+const hm = t => fmtDate(t, { hour: 'numeric', minute: '2-digit' });
+const inMins = t => { const m = Math.max(0, Math.round((t - Date.now()) / 60000)); return m < 60 ? `بعد ${m} دقيقة` : `بعد ${Math.floor(m / 60)} س ${m % 60} د`; };
+
+// ---------- إشعارات الجوال (قليلة ومحترمة) ----------
+// أنواع: مدح واعتماد (دايمًا)، الصلاة، المناسبات، ملخص الأسبوع. حد يومي، وأوقات راحة (المدرسة والنوم)
+const NOTIFY_TYPES = { praise: '🌟 لما بابا وماما يعتمدون أو يمدحون', prayer: '🕌 تذكير لطيف بالصلاة', occasions: '📅 المناسبات (عيد، اختبارات، طلعات)', weekly: '📊 ملخص الأسبوع يوم الجمعة' };
+function notifyDefaults(k) {
+  const a = kidAge(k) || 10;
+  return a < 8 ? { praise: false, prayer: false, occasions: false, weekly: false, cap: 0 } : a < 13 ? { praise: true, prayer: true, occasions: true, weekly: false, cap: 3 } : { praise: true, prayer: false, occasions: true, weekly: true, cap: 3 };
+}
+// الوالدين يحددون المسموح (السقف)، والابن يختار داخله
+const notifyPrefs = k => ({ quiet: [['07:00', '13:30'], ['21:30', '06:30']], ...notifyDefaults(k), ...(k.notifyAllow || {}), ...(k.notify || {}) });
+const allowed = (k, type) => (k.notifyAllow?.[type] ?? true) !== false;
+function inQuiet(pr, d = new Date()) {
+  const m = d.getHours() * 60 + d.getMinutes(); const mm = s => { const [h, x] = s.split(':').map(Number); return h * 60 + x; };
+  return (pr.quiet || []).some(([a, b]) => { const A = mm(a), B = mm(b); return A <= B ? m >= A && m < B : m >= A || m < B; });
+}
+async function pushLocal(title, body) {
+  try {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      const reg = await navigator.serviceWorker?.getRegistration?.();
+      if (reg) reg.showNotification(title, { body, icon: 'icon-192.png', badge: 'icon-192.png', lang: 'ar', dir: 'rtl' }); else new Notification(title, { body });
+      return;
+    }
+  } catch (e) { console.warn(e); }
+  toast(`${title} · ${body}`, 5000);
+}
+function kidNotifier(k) {
+  if (!k || session().asParent || !state.loaded.entries) return;
+  const pr = notifyPrefs(k); if (!pr.cap) return;
+  const today = ymd(Date.now()); const key = `nj_nt_${k.id}`; let log; try { log = JSON.parse(localStorage.getItem(key)) || {}; } catch { log = {}; }
+  if (log.day !== today) log = { day: today, n: 0, sent: log.sent || [] };
+  const send = (id, type, title, body) => {
+    if (log.sent.includes(id) || !pr[type] || !allowed(k, type)) return false;
+    if (type !== 'praise' && (log.n >= pr.cap || inQuiet(pr))) return false;
+    log.sent = [...log.sent.slice(-80), id]; if (type !== 'praise') log.n++; pushLocal(title, body); return true;
+  };
+  // مدح: آخر اعتماد أو نجمة فخر (أول مرة نسجلها بدون إشعار)
+  const recent = state.entries.filter(e => e.kidId === k.id && e.status === 'approved' && (e.approvedAt || 0) > Date.now() - 6 * 3600e3);
+  if (!log.init) { log.sent = [...log.sent, ...recent.map(e => 'a' + e.id)]; log.init = true; }
+  const st = recent.find(e => e.star && !log.sent.includes('a' + e.id));
+  if (st) send('a' + st.id, 'praise', '🌟 نجمة فخر!', `${st.praise || 'فخورين فيك'} · +${st.score}`);
+  else { const ap = recent.filter(e => !log.sent.includes('a' + e.id)); if (ap.length) { ap.forEach(e => log.sent.push('a' + e.id)); const pts = ap.reduce((a, e) => a + (e.score || 0), 0); if (pts > 0) { log.sent.pop(); send('a' + ap[ap.length - 1].id, 'praise', '⭐ انعتمدت إنجازاتك', `+${pts} نقطة. كمل يا بطل!`); } } }
+  // الصلاة: مرة وحدة بعد الأذان بعشر دقائق (بدون تكرار)
+  const pt = prayerTimes(); if (pt) { const kk = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'].find(x => Date.now() - pt[x] > 10 * 60000 && Date.now() - pt[x] < 40 * 60000); if (kk) send(`p${today}${kk}`, 'prayer', `🕌 صلاة ${PRAYER_NAMES[kk]}`, 'صليت؟ سجّلها وخذ نجومك 🤍'); }
+  // المناسبات: مرة الصبح
+  const m = todayMood(); const line = moodLine(m); if (line && new Date().getHours() >= 7) send(`o${today}`, 'occasions', '📅 اليوم', line);
+  // ملخص الجمعة
+  if (new Date().getDay() === 5 && new Date().getHours() >= 16) { const wk = periodStart('week'); const prev = totalsBetween(k.id, wk - 7 * 864e5, wk); send(`w${wk}`, 'weekly', '📊 أسبوعك اللي فات', `جمعت ${prev} نقطة. أسبوع جديد وفرصة جديدة 🌟`); }
+  localStorage.setItem(key, JSON.stringify(log));
+}
+// إعدادات الإشعارات في صفحة الابن (داخل السقف اللي يحدده الوالدين)
+function notifyCard(el, k, byParent) {
+  const draw = () => {
+    const kk = member(k.id); const pr = notifyPrefs(kk); const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+    el.innerHTML = `<div class="card"><h3 style="margin-top:0">🔔 إشعاراتي</h3>
+      <p class="small muted" style="margin-top:0">قليلة ومحترمة: ما توصلك وقت المدرسة أو النوم، وبحد أقصى ${pr.cap || 0} في اليوم.</p>
+      ${Object.entries(NOTIFY_TYPES).map(([t, label]) => { const ok = allowed(kk, t); return `<label class="row small nt-row ${ok ? '' : 'off'}"><input type="checkbox" data-nt="${t}" ${pr[t] && ok ? 'checked' : ''} ${ok || byParent ? '' : 'disabled'}> ${label}${ok ? '' : ' <small>(موقفة من بابا وماما)</small>'}</label>`; }).join('')}
+      ${byParent ? `<div class="bset"><label>الحد الأقصى باليوم</label><input class="t" id="ntCap" inputmode="numeric" value="${pr.cap}"></div>
+        <div class="small muted">كأب أو أم: الإلغاء من هنا يوقفها عنه (ما يقدر يشغلها).</div>` : ''}
+      ${perm === 'default' ? '<button class="btn blue block" id="ntPerm" style="margin-top:8px">🔔 فعّل الإشعارات على هالجوال</button>' : perm === 'denied' ? '<p class="small muted">الإشعارات مقفلة من إعدادات الجوال.</p>' : ''}</div>`;
+    const setK = fn => saveFresh(c => { const m = c.members.find(x => x.id === k.id); if (m) fn(m); }).then(draw);
+    $$('[data-nt]', el).forEach(i => i.onchange = () => setK(m => { const t = i.dataset.nt; if (byParent) { m.notifyAllow = { ...(m.notifyAllow || {}), [t]: i.checked }; } m.notify = { ...(m.notify || {}), [t]: i.checked }; }));
+    if ($('#ntCap', el)) $('#ntCap', el).onchange = e => setK(m => { m.notify = { ...(m.notify || {}), cap: clamp(Number(e.target.value) || 0, 0, 6) }; });
+    if ($('#ntPerm', el)) $('#ntPerm', el).onclick = async () => { try { await Notification.requestPermission(); } catch {} draw(); };
+  };
+  draw();
+  return { update() { safeUpdate(el, draw); } };
 }
 
 // ---------- التشغيل ----------
@@ -543,7 +857,7 @@ function welcomeView() {
 function setupView() {
   const app = $('#app');
   const w = ui.wiz = ui.wiz || {
-    step: 0, title: '',
+    step: 0, title: '', city: '', madhhab: '',
     parents: [{ name: 'بابا', pin: '', avatar: '👨' }, { name: 'ماما', pin: '', avatar: '👩' }],
     kids: [{ name: '', birth: '', pin: '', avatar: '🦁', photo: '' }],
     template: 'nujoom', scoring: 'self', period: 'week',
@@ -559,7 +873,10 @@ function setupView() {
       ${w.parents.map((p, i) => `<div class="member-row">${avatarSel(p.avatar, `data-g="parents" data-i="${i}" data-k="avatar"`)}
         <input class="t" placeholder="الاسم" value="${esc(p.name)}" data-g="parents" data-i="${i}" data-k="name">
         <input class="t" placeholder="رمز سري" inputmode="numeric" maxlength="4" value="${esc(p.pin)}" data-g="parents" data-i="${i}" data-k="pin"><span></span></div>`).join('')}
-      <p class="small muted">🔒 الرمز السري (٤ أرقام) يمنع الأبناء يعتمدون نقاطهم بأنفسهم. اتركه فاضي للي ما يبي يستخدم الصفحة.</p></div>`;
+      <p class="small muted">🔒 الرمز السري (٤ أرقام) يمنع الأبناء يعتمدون نقاطهم بأنفسهم. اتركه فاضي للي ما يبي يستخدم الصفحة.</p>
+      <label class="f">📍 وين ساكنين؟ (لأوقات الصلاة والتقويم الدراسي)</label>${citySelect(w.city, 'id="wCity"')}
+      <label class="f">🕌 المذهب (للمناسبات والرؤية وطريقة حساب أوقات الصلاة)</label>
+      <div class="seg">${Object.entries(MADHHAB).map(([k, v]) => `<button class="${w.madhhab === k ? 'on' : ''}" data-mz="${k}">${v}</button>`).join('')}</div></div>`;
     if (w.step === 1) body = `<div class="card"><h3 style="margin-top:0">🧒 الأبناء</h3>
       <p class="small muted" style="margin-top:0">تاريخ الميلاد مطلوب (عشان كل واحد ياخذ البنود والمنافسة اللي تناسب عمره). وحطوا لكل واحد رقم سري من ٤ أرقام. الصورة اختيارية.</p>
       ${w.kids.map((k, i) => `<div class="kid-row">
@@ -581,6 +898,8 @@ function setupView() {
       <div class="row wiz-nav">${w.step > 0 ? '<button class="btn ghost" id="prev">السابق</button>' : ''}<button class="btn green grow" id="next" ${busy ? 'disabled' : ''}>${w.step < steps.length - 1 ? 'التالي ←' : busy ? 'لحظة…' : 'جاهزين! 🚀'}</button></div></div>`;
     $$('[data-g]', app).forEach(el => el.addEventListener('input', () => { const k = el.dataset.k; w[el.dataset.g][el.dataset.i][k] = k === 'pin' || k === 'age' ? el.value.replace(/\D/g, '') : el.value; if (k === 'avatar') draw(); }));
     $('#title') && ($('#title').oninput = e => (w.title = e.target.value));
+    $('#wCity') && ($('#wCity').onchange = e => (w.city = e.target.value));
+    $$('[data-mz]', app).forEach(b => b.onclick = () => { w.madhhab = b.dataset.mz; draw(); });
     $$('[data-del]', app).forEach(b => b.onclick = () => { w.kids.splice(+b.dataset.del, 1); draw(); });
     $('#addKid') && ($('#addKid').onclick = () => { w.kids.push({ name: '', birth: '', pin: '', avatar: AVATARS[w.kids.length % 16], photo: '' }); draw(); });
     $$('[data-kphoto]', app).forEach(i => i.onchange = async () => { const f = i.files[0]; if (!f) return; try { w.kids[i.dataset.kphoto].photo = await resizeImage(f); draw(); } catch { toast('ما قدرنا نقرأ الصورة'); } });
@@ -595,6 +914,8 @@ function setupView() {
         if (!ps.length) return toast('اكتب اسم واحد من الوالدين على الأقل');
         if (!ps.some(p => /^\d{4}$/.test(p.pin))) return toast('حط رمز سري (٤ أرقام) لواحد من الوالدين على الأقل');
         if (ps.some(p => p.pin && !/^\d{4}$/.test(p.pin))) return toast('الرمز السري ٤ أرقام');
+        if (!w.city) return toast('اختار مدينتكم');
+        if (!w.madhhab) return toast('اختار المذهب');
       }
       if (w.step === 1 && !w.kids.some(k => k.name.trim())) return toast('اكتب اسم ابن أو بنت واحد على الأقل');
       if (w.step === 1) { const bad = w.kids.find(k => k.name.trim() && !validBirth(k.birth)); if (bad) return toast(`اختار تاريخ ميلاد ${bad.name.trim()}`); const np = w.kids.find(k => k.name.trim() && !/^\d{4}$/.test(k.pin || '')); if (np) return toast(`حط رقم سري (٤ أرقام) لـ${np.name.trim()}`); }
@@ -613,6 +934,8 @@ function setupView() {
         badges: { good: 80, tiers: [3, 6, 12], delta: 5, weeks: 3, hold: 90, joker: true },
         levels: DEFAULT_LEVELS,
         rewards: { week: '', month: '', year: '' },
+        profile: { city: w.city, madhhab: w.madhhab },
+        calendar: { events: [], packs: { islamic: true, ahlulbayt: w.madhhab === 'shia', school: true, birthdays: true }, hijriOffset: 0, feeds: [] },
         template: w.template,
       };
       try {
@@ -1264,6 +1587,7 @@ function kidView() {
       <button class="proud-btn" id="proudBtn"><span>🌟</span><b>سويت شيء أفتخر فيه!</b><small>اكتبه بكلامك، وبابا وماما يقيمونه</small></button>
       <div class="card" id="formCard"></div>
       <div id="badges"></div>
+      <div id="cal"></div>
       <div id="league"></div>
       <div id="rewards"></div>
       <div id="wall"></div>
@@ -1271,6 +1595,7 @@ function kidView() {
     </div>
     <div id="pane-goals"></div>
     <div id="pane-me"></div>
+    <div id="pane-nt"></div>
   </div>`;
   if ($('#out')) $('#out').onclick = logout;
   if ($('#backParent')) $('#backParent').onclick = () => { setSession({ id: session().asParent }); render(true); };
@@ -1292,9 +1617,11 @@ function kidView() {
   };
   const goals = projectsEditor($('#pane-goals'), m.id, session().asParent || m.id);
   const prof = profileEditor($('#pane-me'), m.id, !!session().asParent);
+  const ntc = notifyCard($('#pane-nt'), m, !!session().asParent);
+  const ntTimer = setInterval(() => kidNotifier(me()), 60000);
   const drawTab = () => {
     $$('[data-kt]').forEach(b => b.classList.toggle('on', b.dataset.kt === ui.kidTab));
-    $('#pane-log').hidden = ui.kidTab !== 'log'; $('#pane-goals').hidden = ui.kidTab !== 'goals'; $('#pane-me').hidden = ui.kidTab !== 'me';
+    $('#pane-log').hidden = ui.kidTab !== 'log'; $('#pane-goals').hidden = ui.kidTab !== 'goals'; $('#pane-me').hidden = ui.kidTab !== 'me'; $('#pane-nt').hidden = ui.kidTab !== 'me';
   };
   $$('[data-kt]').forEach(b => b.onclick = () => { ui.kidTab = b.dataset.kt; drawTab(); });
   $('#proudBtn').onclick = () => { f.proud = true; f.cat = null; f.item = null; drawForm(); $('#formCard').scrollIntoView({ behavior: 'smooth' }); };
@@ -1352,15 +1679,16 @@ function kidView() {
     }
     $('#badges').innerHTML = badgesCard(k);
     $('#league').innerHTML = leagueCard(k);
+    { const np = nextPrayer(); $('#cal').innerHTML = (np ? `<div class="prayer-pill">🕌 صلاة ${np.name} ${hm(np.at)} · ${inMins(np.at)}</div>` : '') + calendarCard(); }
     safeUpdate($('#rewards'), () => { const open = $('#wishForm') && !$('#wishForm').hidden; $('#rewards').innerHTML = rewardsCard(k); $('#wishBtn').onclick = () => { const w = $('#wishForm'); w.hidden = !w.hidden; if (!w.hidden) wishForm(w, k); }; if (open) { $('#wishForm').hidden = false; wishForm($('#wishForm'), k); } });
     const nb = session().asParent ? [] : newBadges(k.id, 'phone');
     if (nb.length) { const l = badgeLabel(nb[0]); const box = $('#celebrate'); box.innerHTML = `<div class="msg gold"><div class="e">${l.icon}</div><div class="t">${esc(l.title)}!</div><div class="s">${esc(l.text)}</div></div>`; box.hidden = false; box.style.pointerEvents = 'auto'; confetti(50); const close = () => { box.hidden = true; box.style.pointerEvents = ''; }; box.onclick = close; setTimeout(close, 7000); }
     const mine = sortedEntries().filter(e => e.kidId === k.id && e.status !== 'missed').slice(0, 30);
     $('#list').innerHTML = mine.length ? mine.map(e => entryRow(e)).join('') : `<div class="empty"><span class="ic">🌱</span>ما سجلت شيء للحين. يلا أول إنجاز!</div>`;
-    goals.update(); prof.update();
+    goals.update(); prof.update(); ntc.update(); kidNotifier(k);
   };
   drawTab(); drawForm(); update();
-  return { update };
+  return { update, destroy() { clearInterval(ntTimer); } };
 }
 
 // واجهة الابن حسب الثيم: مضمار، واللاعب يتقدم فيه حسب نسبة الهدف
@@ -1442,6 +1770,7 @@ function parentView() {
     { id: 'goals', ic: '🎯', label: 'الأهداف' },
     { id: 'rewards', ic: '🎁', label: 'المكافآت' },
     { id: 'league', ic: '🤝', label: 'الدوري' },
+    { id: 'cal', ic: '📅', label: 'التقويم' },
     { id: 'history', ic: '📜', label: 'السجل' },
     { id: 'settings', ic: '⚙️', label: 'الإعدادات' },
   ];
@@ -1453,7 +1782,7 @@ function parentView() {
   let tabView = null;
   const mountTab = () => {
     drawTabs();
-    tabView = { approve: approveTab, add: addTab, goals: goalsTab, rewards: rewardsTab, league: leagueTab, history: historyTab, settings: settingsTab }[ui.parentTab]($('#tab'), me);
+    tabView = { approve: approveTab, add: addTab, goals: goalsTab, rewards: rewardsTab, league: leagueTab, cal: calendarTab, history: historyTab, settings: settingsTab }[ui.parentTab]($('#tab'), me);
     window.scrollTo(0, 0);
   };
   mountTab();
@@ -1605,6 +1934,7 @@ function settingsTab(el) {
   d.settings = { ...settings(), ...(d.settings || {}) };
   d.rewards = { week: '', month: '', year: '', ...(d.rewards || {}) };
   d.values = d.values || [...DEFAULT_VALUES];
+  d.profile = { ...(d.profile || {}) }; let madhhabChanged = false;
   d.levels = levels().map(l => ({ ...l }));
   let openCat = null; let leaveArmed = false; let stopDev = null;
   // هل البند يطلع لهالولد؟ (بالاسم، أو حسب العمر، أو للكل)
@@ -1628,6 +1958,9 @@ function settingsTab(el) {
         <p class="small muted">أي جهاز يفتح الصفحة ويكتب هالرمز ينضم لعائلتكم (جوالات الأبناء، الأم، شاشة البيت).</p>
         <button class="btn blue block" id="shareCode">📤 أرسل رابط الانضمام</button></div>` : ''}
       <div class="card"><h3 style="margin-top:0">🏷 اسم العائلة</h3><input class="t" id="ftitle" value="${esc(d.title || '')}" placeholder="مثال: عائلة أبو ليث"></div>
+      <div class="card"><h3 style="margin-top:0">📍 المدينة والمذهب</h3>${citySelect(d.profile.city, 'id="sCity"')}
+        <div class="seg" style="margin-top:8px">${Object.entries(MADHHAB).map(([k, v]) => `<button class="${d.profile.madhhab === k ? 'on' : ''}" data-smz="${k}">${v}</button>`).join('')}</div>
+        <p class="small muted">تحدد أوقات الصلاة، ومناسبات التقويم، وطريقة الحساب (الجعفري أو أم القرى).</p></div>
       <div class="card"><h3 style="margin-top:0">⭐ طريقة التقييم</h3>
         <div class="seg"><button class="${d.settings.scoring !== 'parent' ? 'on' : ''}" data-sc="self">الابن يسجل ونعتمد</button><button class="${d.settings.scoring === 'parent' ? 'on' : ''}" data-sc="parent">الوالدين يسجلون</button></div>
         <label class="f">نقاط "بعد التذكير" (من النقاط الكاملة)</label>
@@ -1714,6 +2047,8 @@ function settingsTab(el) {
     $$('[data-bt]', el).forEach(i => i.oninput = () => { d.badges.tiers = [...d.badges.tiers]; d.badges.tiers[+i.dataset.bt] = parseInt(i.value, 10) || 1; });
     $('#joker', el).onchange = e => (d.badges.joker = e.target.checked);
     $('#ftitle', el).oninput = e => (d.title = e.target.value);
+    $('#sCity', el).onchange = e => (d.profile.city = e.target.value);
+    $$('[data-smz]', el).forEach(b => b.onclick = () => { d.profile.madhhab = b.dataset.smz; madhhabChanged = true; draw(); });
     if ($('#shareCode', el)) $('#shareCode', el).onclick = () => shareInvite(code);
     $$('[data-sc]', el).forEach(b => b.onclick = () => { d.settings.scoring = b.dataset.sc; draw(); });
     $$('[data-rp]', el).forEach(b => b.onclick = () => { d.settings.remindedPct = +b.dataset.rp; draw(); });
@@ -1738,7 +2073,8 @@ function settingsTab(el) {
       const nb = d.members.find(m => m.role === 'kid' && m.status !== 'pending' && !validBirth(m.birth)); if (nb) return toast(`تاريخ ميلاد ${nb.name} مطلوب`);
       const nk = d.members.find(m => m.role === 'kid' && m.status !== 'pending' && !/^\d{4}$/.test(m.pin || '')); if (nk) return toast(`حط رقم سري لـ${nk.name}`);
       if (!d.categories.length) return toast('لازم مجال واحد على الأقل');
-      ['wishes', 'rewardPlan', 'rewards', 'leagues'].forEach(k => { if (state.config[k] !== undefined) d[k] = state.config[k]; });
+      ['wishes', 'rewardPlan', 'rewards', 'leagues', 'calendar'].forEach(k => { if (state.config[k] !== undefined) d[k] = state.config[k]; });
+      if (madhhabChanged) { d.calendar = JSON.parse(JSON.stringify(calCfg())); d.calendar.packs.ahlulbayt = d.profile.madhhab === 'shia'; madhhabChanged = false; }
       store.saveConfig(JSON.parse(JSON.stringify(d))).catch(fail);
       toast('انحفظت الإعدادات ✅');
       draw();
@@ -1807,6 +2143,7 @@ function displayView() {
     <div class="clouds">${clouds}</div>
     <div class="d-head"><h1 class="d-title">⭐ ${esc(state.config.title || 'نجوم البيت')}</h1><div class="d-scene-title" id="stitle"></div><div class="d-clock" id="clock"></div></div>
     <div class="d-values" id="vals"></div>
+    <div class="d-occ" id="occ"></div>
     <div id="bn" style="z-index:1"></div>
     <div class="d-stage" id="stage"></div>
     <div class="d-foot"><span class="lbl">آخر الإنجازات</span><div class="ticker"><div class="track" id="tick"></div></div><span class="d-reward" id="rew"></span></div>
@@ -1836,7 +2173,8 @@ function displayView() {
 
   const drawClock = () => {
     const now = Date.now();
-    $('#clock').innerHTML = `<b>${fmtDate(now, { hour: 'numeric', minute: '2-digit' })}</b><span>${fmtDate(now, { weekday: 'long', day: 'numeric', month: 'long' })}</span><br><span>${new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' }).format(now)}</span>`;
+    $('#clock').innerHTML = `<b>${fmtDate(now, { hour: 'numeric', minute: '2-digit' })}</b><span>${fmtDate(now, { weekday: 'long', day: 'numeric', month: 'long' })}</span><br><span>${new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' }).format(now)}</span>${(() => { const np = nextPrayer(); return np ? `<div class="d-prayer">🕌 ${np.name} ${hm(np.at)}<small>${inMins(np.at)}</small></div>` : ''; })()}`;
+    drawMood();
   };
   const drawValues = () => { $('#vals').innerHTML = (state.config.values || []).map(v => `<span>${esc(v)}</span>`).join(''); };
 
@@ -1919,10 +2257,23 @@ function displayView() {
   };
 
   // نافذة الاحتفال (اعتماد جديد، متصدر جديد، رسالة اليوم، بطل الأسبوع)
+  let moodNow = null, lastPrayerKey = null;
+  const drawMood = () => {
+    const m = todayMood(); const line = moodLine(m); moodNow = m.mood;
+    const disp = $('.display'); if (!disp) return;
+    disp.className = 'display' + (m.mood ? ' mood-' + m.mood : '');
+    const nxt = m.next && (!m.pick || m.next.id !== m.pick.id) ? `<span class="occ-next">${esc(m.next.icon || '📌')} ${esc(m.next.title)}: ${countdown(m.next)}</span>` : '';
+    $('#occ').innerHTML = line || nxt ? `${line ? `<span class="occ-now">${esc(line)}</span>` : ''}${nxt}` : '';
+    // وقت الصلاة: تنبيه هادي بدون احتفال
+    const t = prayerTimes(); if (!t) return;
+    const k = Object.keys(t).find(x => x !== 'sunrise' && Math.abs(Date.now() - t[x]) < 60000);
+    if (k && k !== lastPrayerKey && ready) { lastPrayerKey = k; queue.unshift({ emoji: '🕌', title: `حان الآن وقت صلاة ${PRAYER_NAMES[k]}`, text: 'يلا يا أبطال، نقوم للصلاة 🤍', ms: 12000, confetti: false, speak: settings().speakOn !== false ? `حان الآن وقت صلاة ${PRAYER_NAMES[k]}` : '' }); showNext(); }
+  };
   const showNext = () => {
     if (showing || !queue.length) return;
     showing = true;
-    const q = queue.shift(); const box = $('#celebrate');
+    const q = queue.shift();
+    if (moodNow === 'calm') q.confetti = false; const box = $('#celebrate');
     const img = q.kid && safeImg(q.kid.photoHappy || q.kid.photo);
     const faceEl = q.kid ? (img ? `<div class="cel-photo" style="background-image:url('${img}')"></div>` : `<div class="e">${esc(q.kid.avatar)}</div>`) : `<div class="e">${q.emoji || '🎉'}</div>`;
     box.innerHTML = `<div class="msg ${q.long ? 'long' : ''} ${q.gold ? 'gold' : ''}">${faceEl}<div class="t">${esc(q.title)}</div><div class="s">${esc(q.text || '')}</div></div>`;
@@ -1933,7 +2284,9 @@ function displayView() {
   };
   const announce = () => {
     const m = dailyMessage(); if (!m) return;
-    queue.push({ kid: m.kid, emoji: '📣', title: m.title, text: m.text, speak: m.text, ms: 16000, long: true });
+    const occ = moodLine(todayMood());
+    const txt = (occ ? occ + ' · ' : '') + m.text;
+    queue.push({ kid: m.kid, emoji: '📣', title: m.title, text: txt, speak: txt.replace(/[^\u0600-\u06FF0-9\s،.!؟]/g, ' '), ms: 18000, long: true });
     showNext();
   };
   let lastAnnounceAt = state.config.announceAt || 0;

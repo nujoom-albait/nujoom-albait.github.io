@@ -1,5 +1,5 @@
 // يحفظ نسخة من الصفحة في الجهاز عشان تفتح حتى لو النت مقطوع
-const CACHE = 'nujoom-v5';
+const CACHE = 'nujoom-v6';
 const SHELL = ['./icon-192.png', './', './index.html', './app.js', './templates.js', './style.css', './firebase-config.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {
@@ -30,4 +30,10 @@ self.addEventListener('fetch', e => {
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: sameOrigin }).then(r => r || (req.mode === 'navigate' ? caches.match('./index.html') : undefined)))
   );
+});
+
+// الضغط على الإشعار يفتح التطبيق
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then(l => (l[0] ? l[0].focus() : self.clients.openWindow('./'))));
 });
