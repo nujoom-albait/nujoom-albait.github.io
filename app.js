@@ -51,12 +51,12 @@ function toast(msg, ms = 2600) {
 function fail(err) { console.error(err); toast('صار خطأ في الحفظ، حاول مرة ثانية'); }
 
 const members = () => state.config?.members || [];
-const kids = () => members().filter(m => m.role === 'kid');
+const kids = () => members().filter(m => m.role === 'kid' && m.status !== 'pending');
 const parents = () => members().filter(m => m.role === 'parent');
 const member = id => members().find(m => m.id === id);
 // البند يطلع للولد إذا انختار له بالاسم، أو إذا يناسب فئته العمرية، أو إذا للكل
 function itemsFor(c, kidId) {
-  const k = member(kidId); const g = ageGroup(Number(k?.age));
+  const k = member(kidId); const g = ageGroup(kidAge(k));
   return (c.items || []).filter(it => it.kids?.length ? it.kids.includes(kidId) : ageMatch(it.ages, g));
 }
 const cat = id => (state.config?.categories || []).find(c => c.id === id) || { id, name: 'أخرى', icon: '⭐' };
@@ -396,7 +396,7 @@ function setupView() {
   const w = ui.wiz = ui.wiz || {
     step: 0, title: '',
     parents: [{ name: 'بابا', pin: '', avatar: '👨' }, { name: 'ماما', pin: '', avatar: '👩' }],
-    kids: [{ name: '', age: '', avatar: '🦁', photo: '' }],
+    kids: [{ name: '', birth: '', pin: '', avatar: '🦁', photo: '' }],
     template: 'nujoom', scoring: 'self', period: 'week',
   };
   let busy = false;
@@ -412,11 +412,11 @@ function setupView() {
         <input class="t" placeholder="رمز سري" inputmode="numeric" maxlength="4" value="${esc(p.pin)}" data-g="parents" data-i="${i}" data-k="pin"><span></span></div>`).join('')}
       <p class="small muted">🔒 الرمز السري (٤ أرقام) يمنع الأبناء يعتمدون نقاطهم بأنفسهم. اتركه فاضي للي ما يبي يستخدم الصفحة.</p></div>`;
     if (w.step === 1) body = `<div class="card"><h3 style="margin-top:0">🧒 الأبناء</h3>
-      <p class="small muted" style="margin-top:0">العمر يساعدنا نعطي كل واحد البنود اللي تناسبه. الصورة اختيارية وتقدر تضيفها بعدين.</p>
+      <p class="small muted" style="margin-top:0">تاريخ الميلاد مطلوب (عشان كل واحد ياخذ البنود والمنافسة اللي تناسب عمره). وحطوا لكل واحد رقم سري من ٤ أرقام. الصورة اختيارية.</p>
       ${w.kids.map((k, i) => `<div class="kid-row">
         <label class="ph big">${safeImg(k.photo) ? `<img src="${safeImg(k.photo)}" alt="">` : `<span class="emo">${esc(k.avatar)}</span>`}<input type="file" accept="image/*" hidden data-kphoto="${i}"></label>
         <div class="grow"><input class="t" placeholder="الاسم" value="${esc(k.name)}" data-g="kids" data-i="${i}" data-k="name">
-          <div class="row" style="margin-top:6px"><input class="t" style="width:90px" placeholder="العمر" inputmode="numeric" maxlength="2" value="${esc(k.age)}" data-g="kids" data-i="${i}" data-k="age">${avatarSel(k.avatar, `data-g="kids" data-i="${i}" data-k="avatar" style="width:80px"`)}
+          <div class="row" style="margin-top:6px"><input class="t" type="date" style="width:150px" title="تاريخ الميلاد" value="${esc(k.birth || '')}" max="${new Date().toISOString().slice(0, 10)}" data-g="kids" data-i="${i}" data-k="birth"><input class="t" style="width:84px;direction:ltr;text-align:center" placeholder="رقم سري" inputmode="numeric" maxlength="4" value="${esc(k.pin || '')}" data-g="kids" data-i="${i}" data-k="pin">${avatarSel(k.avatar, `data-g="kids" data-i="${i}" data-k="avatar" style="width:80px"`)}
           ${w.kids.length > 1 ? `<button class="x" style="width:40px" data-del="${i}">✕</button>` : ''}</div></div></div>`).join('')}
       <button class="btn ghost sm" id="addKid">＋ إضافة ابن أو بنت</button></div>`;
     if (w.step === 2) body = `<div class="card"><h3 style="margin-top:0">🗂 مساحات التقييم</h3><p class="small muted" style="margin-top:0">اختار قالب تبدأ فيه، وتقدر تضيف وتعدل وتحذف أي مساحة أو بند بعدين.</p>
@@ -433,7 +433,7 @@ function setupView() {
     $$('[data-g]', app).forEach(el => el.addEventListener('input', () => { const k = el.dataset.k; w[el.dataset.g][el.dataset.i][k] = k === 'pin' || k === 'age' ? el.value.replace(/\D/g, '') : el.value; if (k === 'avatar') draw(); }));
     $('#title') && ($('#title').oninput = e => (w.title = e.target.value));
     $$('[data-del]', app).forEach(b => b.onclick = () => { w.kids.splice(+b.dataset.del, 1); draw(); });
-    $('#addKid') && ($('#addKid').onclick = () => { w.kids.push({ name: '', age: '', avatar: AVATARS[w.kids.length % 16], photo: '' }); draw(); });
+    $('#addKid') && ($('#addKid').onclick = () => { w.kids.push({ name: '', birth: '', pin: '', avatar: AVATARS[w.kids.length % 16], photo: '' }); draw(); });
     $$('[data-kphoto]', app).forEach(i => i.onchange = async () => { const f = i.files[0]; if (!f) return; try { w.kids[i.dataset.kphoto].photo = await resizeImage(f); draw(); } catch { toast('ما قدرنا نقرأ الصورة'); } });
     $$('[data-tpl]', app).forEach(b => b.onclick = () => { w.template = b.dataset.tpl; draw(); });
     $$('[data-sc]', app).forEach(b => b.onclick = () => { w.scoring = b.dataset.sc; draw(); });
@@ -448,6 +448,7 @@ function setupView() {
         if (ps.some(p => p.pin && !/^\d{4}$/.test(p.pin))) return toast('الرمز السري ٤ أرقام');
       }
       if (w.step === 1 && !w.kids.some(k => k.name.trim())) return toast('اكتب اسم ابن أو بنت واحد على الأقل');
+      if (w.step === 1) { const bad = w.kids.find(k => k.name.trim() && !validBirth(k.birth)); if (bad) return toast(`اختار تاريخ ميلاد ${bad.name.trim()}`); const np = w.kids.find(k => k.name.trim() && !/^\d{4}$/.test(k.pin || '')); if (np) return toast(`حط رقم سري (٤ أرقام) لـ${np.name.trim()}`); }
       if (w.step < steps.length - 1) { w.step++; draw(); window.scrollTo(0, 0); return; }
       busy = true; draw();
       const t = TEMPLATES[w.template];
@@ -455,7 +456,7 @@ function setupView() {
         title: w.title.trim(),
         members: [
           ...w.parents.filter(p => p.name.trim() && p.pin).map((p, i) => ({ id: uid('p'), role: 'parent', name: p.name.trim(), pin: p.pin, avatar: p.avatar, color: ['#e67e22', '#ff6fb5', '#1abc9c'][i % 3] })),
-          ...w.kids.filter(k => k.name.trim()).map((k, i) => ({ id: uid('k'), role: 'kid', name: k.name.trim(), age: Number(k.age) || null, pin: '', avatar: k.avatar, color: COLORS[i % COLORS.length], ...(safeImg(k.photo) ? { photo: k.photo } : {}) })),
+          ...w.kids.filter(k => k.name.trim()).map((k, i) => ({ id: uid('k'), role: 'kid', name: k.name.trim(), birth: k.birth, age: kidAge({ birth: k.birth }), pin: k.pin, avatar: k.avatar, color: COLORS[i % COLORS.length], ...(safeImg(k.photo) ? { photo: k.photo } : {}) })),
         ],
         categories: t.categories.map(c => ({ ...c, items: c.items.map(x => JSON.parse(JSON.stringify({ ...x, id: uid('i') }))) })),
         values: t.values,
@@ -505,11 +506,12 @@ function loginView() {
   const drawPeople = () => {
     app.innerHTML = `${banners()}<div class="wrap">
       <div class="hero"><div class="logo">⭐</div><h1>نجوم البيت</h1><p class="muted">مين أنت؟</p></div>
-      <div class="section-title">الأبناء</div><div class="people">${kids().map(personBtn).join('')}</div>
+      <div class="section-title">الأبناء</div><div class="people">${kids().map(personBtn).join('')}<button class="person new-kid" id="newKid"><div class="av">➕</div><b>أنا جديد</b></button></div>
       <div class="section-title">الوالدين</div><div class="people">${parents().map(personBtn).join('')}</div>
       <a class="btn blue block" href="#display" style="display:block;text-align:center;text-decoration:none;margin-top:10px">📺 شاشة العرض</a>
     </div>`;
-    $$('.person', app).forEach(b => b.onclick = () => {
+    $('#newKid', app).onclick = () => kidSignup(app, drawPeople);
+    $$('.person[data-id]', app).forEach(b => b.onclick = () => {
       const m = member(b.dataset.id);
       if (!m.pin) { setSession({ id: m.id }); render(true); return; }
       picked = m; typed = ''; drawPin();
@@ -547,7 +549,7 @@ function projectsEditor(el, memberId, editorId) {
     el.innerHTML = `${list.map(p => {
       const pct = projectPct(p); const open = ui.openProject === p.id; const ws = weekStepOf(p);
       return `<div class="card proj">
-        <button class="proj-head" data-open="${esc(p.id)}"><span class="pic">${esc(p.icon || '🎯')}</span><span class="grow"><b>${esc(p.title)}</b>
+        <button class="proj-head" data-open="${esc(p.id)}"><span class="pic">${esc(p.icon || '🎯')}</span><span class="grow"><b>${esc(p.title)}</b>${p.pendingApproval ? ' <small class="wait-chip">⏳ بانتظار الموافقة</small>' : p.needsTalk ? ' <small class="wait-chip">💬 نتناقش فيه</small>' : ''}
           <span class="pbar"><span style="width:${pct}%;background:${esc(m.color)}"></span></span>
           <span class="small muted">${pct}% ${ws ? `· 📌 هالأسبوع: ${esc(ws.title)}` : ''}</span></span><span class="chev">${open ? '▲' : '▼'}</span></button>
         ${open ? `<div class="proj-body">
@@ -585,8 +587,8 @@ function projectsEditor(el, memberId, editorId) {
     $$('[data-delp]', el).forEach(b => b.onclick = () => { if (confirmDel === b.dataset.delp) { store.remove('projects', b.dataset.delp).catch(fail); confirmDel = null; } else { confirmDel = b.dataset.delp; draw(); } });
     $('#np-add', el).onclick = () => {
       const title = $('#np-title', el).value.trim(); if (!title) return toast('اكتب اسم المشروع');
-      store.add('projects', { memberId, title, icon: $('#np-icon', el).value.trim() || '🎯', steps: [], weekStep: null, manualProgress: 0, year: new Date().getFullYear(), createdAt: Date.now(), createdBy: editorId }).catch(fail);
-      $('#np-title', el).value = ''; $('#np-title', el).blur(); toast('انضاف المشروع 🎯 افتحه وأضف خطواته');
+      store.add('projects', { memberId, title, icon: $('#np-icon', el).value.trim() || '🎯', steps: [], weekStep: null, manualProgress: 0, year: new Date().getFullYear(), createdAt: Date.now(), createdBy: editorId, ...(member(editorId)?.role === 'kid' ? { pendingApproval: true } : {}) }).catch(fail);
+      $('#np-title', el).value = ''; $('#np-title', el).blur(); toast(member(editorId)?.role === 'kid' ? 'انضاف 🎯 أضف خطواته، وبابا وماما بيوافقون عليه' : 'انضاف المشروع 🎯 افتحه وأضف خطواته');
     };
   };
   draw();
@@ -703,7 +705,7 @@ const saveFresh = fn => { const c = JSON.parse(JSON.stringify(state.config)); fn
 const rewardLib = (period, g) => REWARDS.filter(x => x.period === period && (!g || ageMatch(x.ages, g)));
 
 function rewardsCard(k) {
-  const plan = rewardPlan(); const g = ageGroup(Number(k.age));
+  const plan = rewardPlan(); const g = ageGroup(kidAge(k));
   const rows = Object.keys(RP).map(kind => {
     const list = rewardsForKid(kind, k.id); const cash = kind === 'season' && plan.cash.on;
     if (!list.length && !cash) return '';
@@ -723,7 +725,7 @@ function rewardsCard(k) {
     ${wishes.length ? `<div class="rw-wishes">${wishes.map(w => `<div><span>${esc(w.icon || '💭')} ${esc(w.name)} <small class="muted">(${RP[w.period] || ''})</small></span><em>${st[w.status] || ''}</em></div>`).join('')}</div>` : ''}</div>`;
 }
 function wishForm(el, k) {
-  const g = ageGroup(Number(k.age)); const f = { period: 'week' };
+  const g = ageGroup(kidAge(k)); const f = { period: 'week' };
   const draw = () => {
     el.innerHTML = `<div class="wish-box"><div class="seg">${Object.keys(RP).map(p => `<button class="${f.period === p ? 'on' : ''}" data-wp="${p}">${RP[p]}</button>`).join('')}</div>
       <div class="small muted" style="margin:8px 0">اختار وحدة، أو اكتب أمنيتك بكلامك:</div>
@@ -772,7 +774,7 @@ function rewardsTab(el) {
     $$('[data-rkid]', el).forEach(b => b.onclick = () => { const [i, id] = b.dataset.rkid.split('|'); setPlan(p => { const x = p[s.period][+i]; const cur = new Set(x.kids || []); cur.has(id) ? cur.delete(id) : cur.add(id); x.kids = cur.size === ks.length ? [] : [...cur]; }); });
     $$('[data-rlib]', el).forEach(b => b.onclick = () => {
       const x = lib[+b.dataset.rlib]; if (has.has(x.name)) return toast('موجودة في البرنامج');
-      const fit = ks.filter(k => ageMatch(x.ages, ageGroup(Number(k.age)))).map(k => k.id);
+      const fit = ks.filter(k => ageMatch(x.ages, ageGroup(kidAge(k)))).map(k => k.id);
       setPlan(p => p[s.period].push({ id: uid('r'), icon: x.icon, name: x.name, kids: fit.length === ks.length ? [] : fit }));
       toast('انضافت 🎁');
     });
@@ -799,14 +801,14 @@ function rewardsTab(el) {
 // ولي أمر يسوي دوري ويرسل الرمز، وولي أمر العائلة الثانية يقبل. تنتشر النسب والأوسمة بس (بدون بنود أو تفاصيل أو صور)
 const LG = { small: 'الصغار', mid: 'الوسط', big: 'الكبار' };
 const LG_ICON = { small: '🧸', mid: '⚽', big: '🎓' };
-const leagueGroup = k => k.leagueGroup || (!k.age ? 'mid' : k.age < 8 ? 'small' : k.age < 13 ? 'mid' : 'big');
+const leagueGroup = k => { const a = kidAge(k); return k.leagueGroup || (!a ? 'mid' : a < 8 ? 'small' : a < 13 ? 'mid' : 'big'); };
 const myLeagues = () => (state.config?.leagues || []);
 const leagueKids = () => kids().filter(k => k.league !== false);
 const weekGoal = () => settings().weeklyTarget * (P() === 'day' ? 6 : 1);
 function leagueSummary() {
   return {
     title: state.config.title || ('بيت ' + (parents()[0]?.name || '')), weekKey: periodStart('week'),
-    kids: leagueKids().map(k => { const o = badgeStats(k.id).overall; return { id: k.id, name: k.name, avatar: k.avatar || '⭐', color: k.color, age: k.age || null, group: leagueGroup(k), pct: clamp(Math.round(totals(k.id, 'week').pts / Math.max(1, weekGoal()) * 100), 0, 100), streak: o.liveStreak || 0, tier: o.tier?.icon || '' }; }),
+    kids: leagueKids().map(k => { const o = badgeStats(k.id).overall; return { id: k.id, name: k.name, avatar: k.avatar || '⭐', color: k.color, age: kidAge(k), group: leagueGroup(k), pct: clamp(Math.round(totals(k.id, 'week').pts / Math.max(1, weekGoal()) * 100), 0, 100), streak: o.liveStreak || 0, tier: o.tier?.icon || '' }; }),
   };
 }
 const leagueWatch = {}; const leaguePub = {};
@@ -930,6 +932,107 @@ async function shareLeague(code, name) {
   navigator.clipboard?.writeText(`${text}\n${url}`).then(() => toast('انسخت الدعوة ✅'), () => toast(url, 6000));
 }
 
+// ---------- الابن يبني صفحته ----------
+// العمر من تاريخ الميلاد (يكبر لحاله كل سنة)، وللبيانات القديمة نستخدم العمر المكتوب
+function kidAge(k) {
+  if (k?.birth && /^\d{4}-\d{2}-\d{2}$/.test(k.birth)) { const b = new Date(k.birth + 'T00:00'); const n = new Date(); let a = n.getFullYear() - b.getFullYear(); if (n.getMonth() < b.getMonth() || (n.getMonth() === b.getMonth() && n.getDate() < b.getDate())) a--; return a >= 0 ? a : null; }
+  return Number(k?.age) || null;
+}
+const validBirth = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && kidAge({ birth: s }) !== null && kidAge({ birth: s }) <= 25;
+const PROFILE_KEYS = ['photo', 'photoHappy', 'avatar', 'bio', 'dream', 'likes'];
+// اللي ينتظر موافقة الوالدين: أبناء جدد، تحديثات صفحاتهم، مشاريعهم الجديدة
+const pendingKids = () => members().filter(m => m.role === 'kid' && m.status === 'pending');
+const pendingProfiles = () => members().filter(m => m.role === 'kid' && m.status !== 'pending' && m.pendingProfile && Object.keys(m.pendingProfile).length);
+const pendingProjects = () => state.projects.filter(p => p.pendingApproval && member(p.memberId));
+const approvalsCount = () => pendingKids().length + pendingProfiles().length + pendingProjects().length;
+
+function approveExtras() {
+  const pk = pendingKids(), pp = pendingProfiles(), pj = pendingProjects();
+  if (!pk.length && !pp.length && !pj.length) return '';
+  const show = (k, v) => k === 'photo' || k === 'photoHappy' ? (safeImg(v) ? `<img class="pp-img" src="${safeImg(v)}" alt="">` : '') : esc(v);
+  const LBL = { photo: '📷 صورته', photoHappy: '😁 صورة مبتسمة', avatar: 'الرمز', bio: '🙋 عني', dream: '🌠 حلمي', likes: '❤️ أحب' };
+  return `${pk.map(k => `<div class="card appr-x"><div class="row">${face(k)}<div class="grow"><b>👋 ${esc(k.name)} يبي ينضم</b><div class="small muted">العمر ${kidAge(k) ?? '؟'} سنة</div></div></div>
+      <div class="row" style="margin-top:10px"><button class="btn green grow" data-kidok="${esc(k.id)}">✅ موافق</button><button class="btn ghost" data-kidno="${esc(k.id)}">لا</button></div></div>`).join('')}
+    ${pp.map(k => `<div class="card appr-x"><div class="row">${face(k)}<b class="grow">✏️ ${esc(k.name)} حدّث صفحته</b></div>
+      <div class="pp-list">${Object.entries(k.pendingProfile).filter(([x]) => PROFILE_KEYS.includes(x)).map(([x, v]) => `<div><span>${LBL[x]}</span><b>${show(x, v)}</b></div>`).join('')}</div>
+      <div class="row" style="margin-top:10px"><button class="btn green grow" data-ppok="${esc(k.id)}">✅ موافق</button><button class="btn ghost" data-ppno="${esc(k.id)}">لا</button></div></div>`).join('')}
+    ${pj.map(p => { const k = member(p.memberId); return `<div class="card appr-x"><div class="row">${face(k)}<div class="grow"><b>🎯 مشروع جديد من ${esc(k.name)}</b><div>${esc(p.icon || '🎯')} ${esc(p.title)}</div>
+      ${(p.steps || []).length ? `<div class="small muted">${p.steps.map(s => esc(s.title)).join(' · ')}</div>` : ''}</div></div>
+      <div class="row" style="margin-top:10px"><button class="btn green grow" data-pjok="${esc(p.id)}">✅ موافق</button><button class="btn ghost" data-pjno="${esc(p.id)}">نتناقش فيه</button></div></div>`; }).join('')}`;
+}
+function bindApproveExtras(el) {
+  const setM = (id, fn) => saveFresh(c => { const m = c.members.find(x => x.id === id); if (m) fn(m, c); });
+  $$('[data-kidok]', el).forEach(b => b.onclick = () => { setM(b.dataset.kidok, m => { delete m.status; }); toast('🎉 أهلًا فيه!'); });
+  $$('[data-kidno]', el).forEach(b => b.onclick = () => saveFresh(c => { c.members = c.members.filter(x => x.id !== b.dataset.kidno); }));
+  $$('[data-ppok]', el).forEach(b => b.onclick = () => { setM(b.dataset.ppok, m => { Object.entries(m.pendingProfile || {}).forEach(([k, v]) => { if (PROFILE_KEYS.includes(k)) { if (v === '' || v === null) delete m[k]; else m[k] = v; } }); delete m.pendingProfile; }); toast('✅ تحدثت صفحته'); });
+  $$('[data-ppno]', el).forEach(b => b.onclick = () => setM(b.dataset.ppno, m => { delete m.pendingProfile; }));
+  $$('[data-pjok]', el).forEach(b => b.onclick = () => { store.update('projects', b.dataset.pjok, { pendingApproval: false, approvedAt: Date.now() }).catch(fail); toast('✅ المشروع صار رسمي'); });
+  $$('[data-pjno]', el).forEach(b => b.onclick = () => { store.update('projects', b.dataset.pjno, { pendingApproval: false, needsTalk: true }).catch(fail); toast('تمام، تكلموا فيه مع بعض 💬'); });
+}
+
+// صفحتي: الابن يكتب عن نفسه ويحط صورته، والوالدين يوافقون
+function profileEditor(el, kidId, byParent) {
+  const k0 = member(kidId); const f = { ...Object.fromEntries(PROFILE_KEYS.map(x => [x, k0[x] || ''])), ...(k0.pendingProfile || {}) };
+  const draw = () => {
+    const k = member(kidId); const waiting = k.pendingProfile && Object.keys(k.pendingProfile).length;
+    const img = safeImg(f.photo), happy = safeImg(f.photoHappy);
+    el.innerHTML = `<div class="card"><h3 style="margin-top:0">🙋 صفحتي: أنا اللي أبنيها</h3>
+      ${waiting ? '<div class="note-wait">⏳ تعديلاتك عند بابا وماما للموافقة</div>' : '<p class="small muted" style="margin-top:0">اكتب عن نفسك وحط صورتك. بابا وماما يشوفونها ويوافقون.</p>'}
+      <div class="row photos">
+        <label class="ph">${img ? `<img src="${img}" alt="">` : '📷'}<span>صورتي</span><input type="file" accept="image/*" hidden data-pf="photo"></label>
+        <label class="ph">${happy ? `<img src="${happy}" alt="">` : '😁'}<span>صورتي وأنا مبتسم</span><input type="file" accept="image/*" hidden data-pf="photoHappy"></label>
+        <label class="ph">${avatarSel(f.avatar || k.avatar, 'id="pfAv"')}<span>رمزي</span></label></div>
+      <label class="f">🙋 عني</label><textarea class="t" id="pfBio" maxlength="200" placeholder="مثال: أحب الفلك وأبي أصير مهندس">${esc(f.bio)}</textarea>
+      <label class="f">🌠 حلمي</label><input class="t" id="pfDream" maxlength="80" value="${esc(f.dream)}" placeholder="مثال: أصمم صاروخ">
+      <label class="f">❤️ أشياء أحبها</label><input class="t" id="pfLikes" maxlength="100" value="${esc(f.likes)}" placeholder="مثال: كرة القدم، الرسم، الطبخ">
+      <button class="btn green block" id="pfSave" style="margin-top:12px">${byParent ? 'حفظ 💾' : 'أرسل لبابا وماما 🚀'}</button></div>`;
+    $$('[data-pf]', el).forEach(i => i.onchange = async () => { const file = i.files[0]; if (!file) return; try { f[i.dataset.pf] = await resizeImage(file); draw(); } catch { toast('ما قدرنا نقرأ الصورة'); } });
+    $('#pfAv', el).onchange = e => (f.avatar = e.target.value);
+    $('#pfBio', el).oninput = e => (f.bio = e.target.value);
+    $('#pfDream', el).oninput = e => (f.dream = e.target.value);
+    $('#pfLikes', el).oninput = e => (f.likes = e.target.value);
+    $('#pfSave', el).onclick = () => {
+      const k = member(kidId); const diff = {};
+      PROFILE_KEYS.forEach(x => { const v = typeof f[x] === 'string' ? f[x].trim() : f[x]; if ((v || '') !== (k[x] || '')) diff[x] = v; });
+      if (!Object.keys(diff).length) return toast('ما في تغيير');
+      saveFresh(c => { const m = c.members.find(x => x.id === kidId); if (byParent) { Object.entries(diff).forEach(([x, v]) => { if (v) m[x] = v; else delete m[x]; }); delete m.pendingProfile; } else m.pendingProfile = diff; }).then(draw);
+      toast(byParent ? 'انحفظ ✅' : '🚀 انرسلت لبابا وماما');
+    };
+  };
+  draw();
+  return { update() { safeUpdate(el, draw); } };
+}
+
+// ابن جديد يسوي حسابه بنفسه (من جهاز مربوط بالعائلة)، ويطلع للوالدين للموافقة
+function kidSignup(app, back) {
+  const f = { name: '', birth: '', avatar: AVATARS[kids().length % AVATARS.length], pin: '', photo: '' };
+  const draw = () => {
+    app.innerHTML = `${banners()}<div class="wrap"><div class="top"><h1>👋 حساب جديد</h1><button class="icon-btn" id="back">رجوع</button></div>
+      <div class="card"><label class="ph big" style="margin:0 auto 10px">${safeImg(f.photo) ? `<img src="${safeImg(f.photo)}" alt="">` : `<span class="emo">${esc(f.avatar)}</span>`}<input type="file" accept="image/*" hidden id="suPhoto"></label>
+        <label class="f">اسمك</label><input class="t" id="suName" value="${esc(f.name)}">
+        <label class="f">تاريخ ميلادك</label><input class="t" type="date" id="suBirth" value="${esc(f.birth)}" max="${new Date().toISOString().slice(0, 10)}">
+        <label class="f">رمزك</label>${avatarSel(f.avatar, 'id="suAv"')}
+        <label class="f">رقمك السري (٤ أرقام)</label><input class="t" id="suPin" inputmode="numeric" maxlength="4" value="${esc(f.pin)}" style="direction:ltr;text-align:center;letter-spacing:6px">
+        <button class="btn green block" id="suGo" style="margin-top:14px">أرسل لبابا وماما 🚀</button>
+        <p class="small muted" style="text-align:center">بعد ما يوافقون تقدر تدخل صفحتك</p></div></div>`;
+    $('#back').onclick = back;
+    $('#suName').oninput = e => (f.name = e.target.value);
+    $('#suBirth').onchange = e => (f.birth = e.target.value);
+    $('#suAv').onchange = e => { f.avatar = e.target.value; draw(); };
+    $('#suPin').oninput = e => (f.pin = e.target.value.replace(/\D/g, ''));
+    $('#suPhoto').onchange = async e => { const file = e.target.files[0]; if (!file) return; try { f.photo = await resizeImage(file); draw(); } catch { toast('ما قدرنا نقرأ الصورة'); } };
+    $('#suGo').onclick = () => {
+      if (!f.name.trim()) return toast('اكتب اسمك');
+      if (!validBirth(f.birth)) return toast('اختار تاريخ ميلادك');
+      if (!/^\d{4}$/.test(f.pin)) return toast('الرقم السري ٤ أرقام');
+      saveFresh(c => { c.members.push({ id: uid('k'), role: 'kid', status: 'pending', name: f.name.trim(), birth: f.birth, age: kidAge({ birth: f.birth }), pin: f.pin, avatar: f.avatar, color: COLORS[c.members.length % COLORS.length], ...(safeImg(f.photo) ? { photo: f.photo } : {}) }); });
+      app.innerHTML = `${banners()}<div class="wrap"><div class="card empty"><span class="ic">⏳</span>انرسل طلبك لبابا وماما. أول ما يوافقون يطلع اسمك هنا.<br><br><button class="btn blue" id="ok">تمام</button></div></div>`;
+      $('#ok').onclick = back;
+    };
+  };
+  draw();
+}
+
 // ---------- لوحة الأبناء ----------
 // النقاط: كل بند له نقاط. "بادرت بنفسي" = كاملة، "بعد التذكير" = جزء منها (من الإعدادات)
 const basePts = it => Number(it?.pts) || settings().defaultPts || 10;
@@ -949,7 +1052,7 @@ function kidView() {
     <div class="top"><h1>هلا يا ${esc(m.name)} 👋</h1><button class="icon-btn" id="themeBtn">🎨 الثيم</button>${session().asParent ? '' : '<button class="icon-btn" id="out">خروج</button>'}</div>
     <div id="hero"></div>
     <div id="themePick" hidden></div>
-    <div class="seg" style="margin-bottom:14px"><button data-kt="log">⭐ إنجازاتي</button><button data-kt="goals">🎯 أهدافي</button></div>
+    <div class="seg" style="margin-bottom:14px"><button data-kt="log">⭐ إنجازاتي</button><button data-kt="goals">🎯 أهدافي</button><button data-kt="me">🙋 صفحتي</button></div>
     <div id="pane-log">
       <button class="proud-btn" id="proudBtn"><span>🌟</span><b>سويت شيء أفتخر فيه!</b><small>اكتبه بكلامك، وبابا وماما يقيمونه</small></button>
       <div class="card" id="formCard"></div>
@@ -960,12 +1063,13 @@ function kidView() {
       <div class="card"><h3 style="margin-top:0">آخر إنجازاتي</h3><div id="list"></div></div>
     </div>
     <div id="pane-goals"></div>
+    <div id="pane-me"></div>
   </div>`;
   if ($('#out')) $('#out').onclick = logout;
   if ($('#backParent')) $('#backParent').onclick = () => { setSession({ id: session().asParent }); render(true); };
   $('#themeBtn').onclick = () => { const el = $('#themePick'); el.hidden = !el.hidden; if (!el.hidden) drawThemePick(); };
   const drawThemePick = () => {
-    const k = me(); const g = ageGroup(Number(k.age)); const cur = themeFor(k.theme, g).id;
+    const k = me(); const g = ageGroup(kidAge(k)); const cur = themeFor(k.theme, g).id;
     const list = [...THEMES].sort((a, b) => (ageMatch(b.ages, g) ? 1 : 0) - (ageMatch(a.ages, g) ? 1 : 0));
     $('#themePick').innerHTML = `<div class="card"><h3 style="margin-top:0">🎨 اختار جو صفحتك</h3>
       <div class="themes">${list.map(t => `<button class="theme-tile ${cur === t.id && !k.themeColor && !k.themeBg ? 'on' : ''}" data-th="${t.id}" style="background:${t.bg}"><span>${t.runner}</span><b class="${t.dark ? 'lt' : ''}">${esc(t.name)}</b>${g && ageMatch(t.ages, g) ? '<em>مقترح</em>' : ''}</button>`).join('')}</div>
@@ -979,10 +1083,11 @@ function kidView() {
     $('#thBg').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { saveMe({ themeBg: await resizeImage(f, 640, true) }); setTimeout(drawThemePick, 100); } catch { toast('ما قدرنا نقرأ الصورة'); } };
     if ($('#thReset')) $('#thReset').onclick = () => { saveMe({ themeColor: null, themeBg: null }); setTimeout(drawThemePick, 100); };
   };
-  const goals = projectsEditor($('#pane-goals'), m.id, m.id);
+  const goals = projectsEditor($('#pane-goals'), m.id, session().asParent || m.id);
+  const prof = profileEditor($('#pane-me'), m.id, !!session().asParent);
   const drawTab = () => {
     $$('[data-kt]').forEach(b => b.classList.toggle('on', b.dataset.kt === ui.kidTab));
-    $('#pane-log').hidden = ui.kidTab !== 'log'; $('#pane-goals').hidden = ui.kidTab !== 'goals';
+    $('#pane-log').hidden = ui.kidTab !== 'log'; $('#pane-goals').hidden = ui.kidTab !== 'goals'; $('#pane-me').hidden = ui.kidTab !== 'me';
   };
   $$('[data-kt]').forEach(b => b.onclick = () => { ui.kidTab = b.dataset.kt; drawTab(); });
   $('#proudBtn').onclick = () => { f.proud = true; f.cat = null; f.item = null; drawForm(); $('#formCard').scrollIntoView({ behavior: 'smooth' }); };
@@ -1028,7 +1133,7 @@ function kidView() {
     const k = me(); if (!k) return logout();
     $('#bn').innerHTML = banners();
     const t = totals(k.id, P()); const pct = Math.round(weekPct(k.id) * 100); const lv = levelFor(P() === 'day' ? t.pts * 6 : t.pts);
-    $('#hero').innerHTML = themedHero(k, t, pct, lv) + nudge(k, t.pts);
+    $('#hero').innerHTML = themedHero(k, t, pct, lv) + (k.bio || k.dream ? `<div class="me-strip">${k.bio ? `<div>🙋 ${esc(k.bio)}</div>` : ''}${k.dream ? `<div>🌠 حلمي: <b>${esc(k.dream)}</b></div>` : ''}</div>` : '') + nudge(k, t.pts);
     const stars = sortedEntries().filter(e => e.kidId === k.id && e.star);
     $('#wall').innerHTML = stars.length ? `<div class="card wall"><h3 style="margin-top:0">🌟 لوحة فخري</h3>${stars.slice(0, 8).map(e => `<div class="wall-item"><b>${esc(e.desc)}</b>${e.praise ? `<div>💬 ${esc(e.praise)} <small>${esc(e.praisedBy || '')}</small></div>` : ''}<span>+${e.score}</span></div>`).join('')}</div>` : '';
     const seenKey = 'nj_seen_star_' + k.id; const seenStars = new Set(JSON.parse(localStorage.getItem(seenKey) || '[]'));
@@ -1045,7 +1150,7 @@ function kidView() {
     if (nb.length) { const l = badgeLabel(nb[0]); const box = $('#celebrate'); box.innerHTML = `<div class="msg gold"><div class="e">${l.icon}</div><div class="t">${esc(l.title)}!</div><div class="s">${esc(l.text)}</div></div>`; box.hidden = false; box.style.pointerEvents = 'auto'; confetti(50); const close = () => { box.hidden = true; box.style.pointerEvents = ''; }; box.onclick = close; setTimeout(close, 7000); }
     const mine = sortedEntries().filter(e => e.kidId === k.id && e.status !== 'missed').slice(0, 30);
     $('#list').innerHTML = mine.length ? mine.map(e => entryRow(e)).join('') : `<div class="empty"><span class="ic">🌱</span>ما سجلت شيء للحين. يلا أول إنجاز!</div>`;
-    goals.update();
+    goals.update(); prof.update();
   };
   drawTab(); drawForm(); update();
   return { update };
@@ -1053,14 +1158,14 @@ function kidView() {
 
 // واجهة الابن حسب الثيم: مضمار، واللاعب يتقدم فيه حسب نسبة الهدف
 function themedHero(k, t, pct, lv) {
-  const th = themeFor(k.theme, ageGroup(Number(k.age)));
+  const th = themeFor(k.theme, ageGroup(kidAge(k)));
   const color = /^#[0-9a-f]{6}$/i.test(k.themeColor || '') ? k.themeColor : null;
   const bgImg = safeImg(k.themeBg);
   const bg = bgImg ? `linear-gradient(rgba(0,0,0,.35),rgba(0,0,0,.35)), url('${bgImg}') center/cover` : color ? `linear-gradient(160deg, ${color}, ${color}aa)` : th.bg;
   const dark = th.dark || bgImg || color;
   const deco = th.deco.concat(th.deco).map((d, i) => `<span style="top:${8 + (i * 37) % 60}%;left:${(i * 23 + 7) % 90}%;animation-delay:-${i * 0.7}s">${d}</span>`).join('');
   const milestones = [25, 50, 75].map(m => `<i style="right:${m}%" class="${pct >= m ? 'hit' : ''}">${pct >= m ? '⭐' : '·'}</i>`).join('');
-  const g = ageGroup(Number(k.age)) || 'mid';
+  const g = ageGroup(kidAge(k)) || 'mid';
   return `<div class="theme-hero age-${g} ${dark ? 'dark' : ''}" style="background:${bg}">
     <div class="th-deco">${deco}</div>
     <div class="th-top">${face(k, 'av hero-av')}<div><div class="th-label">نقاطك ${PL()}</div><div class="big">${t.pts}</div></div></div>
@@ -1134,7 +1239,7 @@ function parentView() {
     { id: 'settings', ic: '⚙️', label: 'الإعدادات' },
   ];
   const drawTabs = () => {
-    const n = state.entries.filter(e => e.status === 'pending').length; const nw = (state.config.wishes || []).filter(w => w.status === 'new').length;
+    const n = state.entries.filter(e => e.status === 'pending').length + approvalsCount(); const nw = (state.config.wishes || []).filter(w => w.status === 'new').length;
     $('#tabs').innerHTML = tabs.map(t => { const c = t.id === 'approve' ? n : t.id === 'rewards' ? nw : 0; return `<button class="${ui.parentTab === t.id ? 'on' : ''}" data-t="${t.id}"><span class="ic">${t.ic}</span>${t.label}${c ? `<span class="badge">${c}</span>` : ''}</button>`; }).join('');
     $$('#tabs button').forEach(b => b.onclick = () => { ui.parentTab = b.dataset.t; ui.confirmDel = null; mountTab(); });
   };
@@ -1157,9 +1262,10 @@ function parentView() {
 function approveTab(el, me) {
   const base = {}; const praise = {};
   const update = () => {
-    const pend = sortedEntries().filter(e => e.status === 'pending' && member(e.kidId));
-    if (!pend.length) { el.innerHTML = `<div class="card empty"><span class="ic">🎉</span>ما في شيء بانتظار الاعتماد</div>`; return; }
-    el.innerHTML = pend.map(e => {
+    const pend = sortedEntries().filter(e => e.status === 'pending' && kids().includes(member(e.kidId)));
+    const extra = approveExtras();
+    if (!pend.length) { el.innerHTML = extra || `<div class="card empty"><span class="ic">🎉</span>ما في شيء بانتظار الاعتماد</div>`; bindApproveExtras(el); return; }
+    el.innerHTML = extra + pend.map(e => {
       const k = member(e.kidId); const c = cat(e.catId); const b = base[e.id] ?? (Number(e.base) || settings().defaultPts || 10);
       const said = e.kind === 'proud' ? '🌟 شيء يفتخر فيه' : e.selfLevel ? `يقول: ${LEVELS[e.selfLevel]?.icon} ${LEVELS[e.selfLevel]?.kid}` : '';
       return `<div class="card appr ${e.kind === 'proud' ? 'proud' : ''}">
@@ -1177,6 +1283,7 @@ function approveTab(el, me) {
           <button data-ok="${esc(e.id)}" data-lv="none" class="none"><span>⚪</span>ما ينحسب<small>0</small></button>
         </div></div>`;
     }).join('');
+    bindApproveExtras(el);
     $$('[data-dec],[data-inc]', el).forEach(btn => btn.onclick = () => {
       const id = btn.dataset.dec || btn.dataset.inc; const e = state.entries.find(x => x.id === id);
       const cur = base[id] ?? (Number(e.base) || settings().defaultPts || 10);
@@ -1294,12 +1401,12 @@ function settingsTab(el) {
   d.levels = levels().map(l => ({ ...l }));
   let openCat = null; let leaveArmed = false;
   // هل البند يطلع لهالولد؟ (بالاسم، أو حسب العمر، أو للكل)
-  const effOn = (it, k) => { const g = ageGroup(Number(k.age)); return it.kids?.length ? it.kids.includes(k.id) : ageMatch(it.ages, g); };
+  const effOn = (it, k) => { const g = ageGroup(kidAge(k)); return it.kids?.length ? it.kids.includes(k.id) : ageMatch(it.ages, g); };
   const draw = () => {
     const mRow = m => { const i = d.members.indexOf(m); const img = safeImg(m.photo); const happy = safeImg(m.photoHappy); return `<div class="mcard">
       <div class="member-row">${avatarSel(m.avatar, `data-m="${i}" data-k="avatar"`)}
       <input class="t" value="${esc(m.name)}" placeholder="الاسم" data-m="${i}" data-k="name">
-      ${m.role === 'kid' ? `<input class="t" value="${esc(m.age || '')}" placeholder="العمر" inputmode="numeric" maxlength="2" data-m="${i}" data-k="age">` : `<input class="t" value="${esc(m.pin)}" placeholder="الرمز السري" inputmode="numeric" maxlength="4" data-m="${i}" data-k="pin">`}
+      ${m.role === 'kid' ? `<input class="t" type="date" title="تاريخ الميلاد" value="${esc(m.birth || '')}" data-m="${i}" data-k="birth">` : ''}<input class="t" value="${esc(m.pin || '')}" placeholder="الرمز السري" inputmode="numeric" maxlength="4" data-m="${i}" data-k="pin" style="max-width:90px">
       <button class="x" data-rm="${i}">✕</button></div>
       <div class="row photos">
         <label class="ph">${img ? `<img src="${img}" alt="">` : '📷'}<span>الصورة</span><input type="file" accept="image/*" hidden data-photo="${i}" data-k="photo"></label>
@@ -1362,7 +1469,7 @@ function settingsTab(el) {
         <div class="row" style="margin-top:8px"><button class="btn blue sm" id="copy">نسخ الرابط</button><button class="btn ghost sm" id="backup">تنزيل نسخة احتياطية</button></div></div>
       <div class="card"><h3 style="margin-top:0">📱 هذا الجهاز</h3><p class="small muted" style="margin-top:0">تفصل هالجهاز عن العائلة (البيانات تظل محفوظة، وترجع بالرمز).</p>
         <button class="btn ghost sm" id="leave">فصل هذا الجهاز</button></div>`;
-    $$('[data-m]', el).forEach(i => i.oninput = () => { const k = i.dataset.k; const v = i.value.replace(/\D/g, ''); d.members[i.dataset.m][k] = k === 'pin' ? v : k === 'age' ? (Number(v) || null) : i.value; });
+    $$('[data-m]', el).forEach(i => i.oninput = () => { const k = i.dataset.k; const v = i.value.replace(/\D/g, ''); d.members[i.dataset.m][k] = k === 'pin' ? v : k === 'age' ? (Number(v) || null) : i.value; if (k === 'birth') d.members[i.dataset.m].age = kidAge({ birth: i.value }); });
     $$('[data-photo]', el).forEach(i => i.onchange = async () => {
       const f = i.files[0]; if (!f) return;
       try { d.members[i.dataset.photo][i.dataset.k] = await resizeImage(f); draw(); toast('الصورة جاهزة، لا تنسى تضغط حفظ'); } catch { toast('ما قدرنا نقرأ الصورة'); }
@@ -1418,7 +1525,9 @@ function settingsTab(el) {
       d.values = d.values.map(v => v.trim()).filter(Boolean);
       if (!d.members.some(m => m.role === 'parent')) return toast('لازم يكون في واحد من الوالدين على الأقل');
       if (d.members.some(m => m.role === 'parent' && !/^\d{4}$/.test(m.pin))) return toast('رمز الوالدين لازم ٤ أرقام');
-      if (d.members.some(m => m.pin && !/^\d{4}$/.test(m.pin))) return toast('الرمز ٤ أرقام (أو فاضي للأبناء)');
+      if (d.members.some(m => m.pin && !/^\d{4}$/.test(m.pin))) return toast('الرمز ٤ أرقام');
+      const nb = d.members.find(m => m.role === 'kid' && m.status !== 'pending' && !validBirth(m.birth)); if (nb) return toast(`تاريخ ميلاد ${nb.name} مطلوب`);
+      const nk = d.members.find(m => m.role === 'kid' && m.status !== 'pending' && !/^\d{4}$/.test(m.pin || '')); if (nk) return toast(`حط رقم سري لـ${nk.name}`);
       if (!d.categories.length) return toast('لازم مجال واحد على الأقل');
       ['wishes', 'rewardPlan', 'rewards', 'leagues'].forEach(k => { if (state.config[k] !== undefined) d[k] = state.config[k]; });
       store.saveConfig(JSON.parse(JSON.stringify(d))).catch(fail);
@@ -1564,7 +1673,7 @@ function displayView() {
   const drawProjects = () => {
     const all = [...kids(), ...parents()];
     return `<div class="pgrid" style="grid-template-columns:repeat(${Math.max(1, all.length)}, minmax(0,1fr))">${all.map(m => {
-      const ps = projectsOf(m.id).slice(0, 4);
+      const ps = projectsOf(m.id).filter(p => !p.pendingApproval && !p.needsTalk).slice(0, 4);
       return `<div class="pcard"><div class="pc-head">${faceHtml(m, 0, 'pav')}<b>${esc(m.name)}</b></div>
         ${ps.length ? ps.map(p => { const pct = projectPct(p); const ws = weekStepOf(p); return `<div class="dproj">
           <div class="dp-top"><span>${esc(p.icon || '🎯')} ${esc(p.title)}</span><b>${pct}%</b></div>
