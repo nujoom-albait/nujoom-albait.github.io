@@ -482,3 +482,9 @@ body.display-mode { background: linear-gradient(180deg, #7fd3ff 0%, #b8ecff 50%,
 .dev-row .grow { display: flex; flex-direction: column; }
 .dev-ic { font-size: 24px; }
 .me-chip { background: #dcf7e7; color: var(--pos-dark); border-radius: 999px; padding: 1px 8px; font-size: 12px; }
+
+/* العائلة النموذجية */
+.show-banner { background: linear-gradient(90deg, #7b5cff, #4aa8ff); color: #fff; text-align: center; padding: 8px 10px; font-size: 14px; font-weight: 700; }
+.show-banner button { border: 0; background: #fff; color: #5a3fd6; border-radius: 999px; padding: 4px 12px; font-weight: 800; margin-inline-start: 6px; }
+.display-mode .show-banner { display: none; }
+.show-choice { background: linear-gradient(135deg, #7b5cff, #b18cff); color: #fff; }

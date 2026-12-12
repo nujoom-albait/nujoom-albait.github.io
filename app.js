@@ -277,6 +277,111 @@ async function firebaseStore(cfg) {
   };
 }
 
+// ---------- عرض العائلة النموذجية ----------
+// أي عائلة جديدة تقدر تشوف المنصة "معبّاة" بعائلة مثالية، وبعدين تضغط "ابدأ عائلتك" ويتصفر كل شيء
+const SHOWCASE_GENERIC = {
+  title: 'بيت أبو سلمان', league: 'دوري بيت الجد',
+  parents: [{ name: 'بابا', avatar: '👨', pin: '1234' }, { name: 'ماما', avatar: '👩', pin: '5678' }],
+  kids: [
+    { name: 'سلمان', avatar: '🦁', age: 15, pin: '1111', theme: 'space', bio: 'أحب الفلك والبرمجة', dream: 'مهندس فضاء 🚀', likes: 'كرة القدم، الروبوتات' },
+    { name: 'نورة', avatar: '🦄', age: 10, pin: '2222', theme: 'unicorn', bio: 'أحب الرسم والقراءة', dream: 'طبيبة أطفال', likes: 'الرسم، القصص' },
+    { name: 'حمد', avatar: '🐼', age: 6, pin: '3333', theme: 'cars', bio: 'أحب السيارات', dream: 'طيار ✈️', likes: 'الليغو' },
+  ],
+};
+function showcaseActive() { try { return localStorage.getItem('nj_showcase') === '1'; } catch { return false; } }
+function buildShowcase(pre) {
+  const now = Date.now(); const day = 864e5;
+  const t = TEMPLATES.nujoom; let n = 0; const id = p => p + (++n).toString(36) + Math.random().toString(36).slice(2, 6);
+  const birthOf = age => { const d = new Date(); d.setFullYear(d.getFullYear() - age); d.setMonth((age * 3) % 12, 10 + (age % 15)); if (d > new Date()) d.setFullYear(d.getFullYear() - 1); return d.toISOString().slice(0, 10); };
+  const members = [
+    ...pre.parents.map((p, i) => ({ id: id('p'), role: 'parent', name: p.name, pin: p.pin, avatar: p.avatar, color: ['#e67e22', '#ff6fb5'][i % 2] })),
+    ...pre.kids.map((k, i) => ({ id: id('k'), role: 'kid', name: k.name, birth: birthOf(k.age), age: k.age, pin: k.pin, avatar: k.avatar, color: COLORS[i % COLORS.length], theme: k.theme, bio: k.bio, dream: k.dream, likes: k.likes })),
+  ];
+  const categories = t.categories.map(c => ({ ...c, id: id('c'), items: c.items.map(x => ({ ...JSON.parse(JSON.stringify(x)), id: id('i') })) }));
+  const config = {
+    title: pre.title, members, categories, values: t.values,
+    settings: { weekStart: 5, maxPoints: 10, weeklyTarget: 400, period: 'week', scoring: 'self', remindedPct: 50, defaultPts: 10, speakOn: true, speakTime: '19:30' },
+    badges: { good: 80, tiers: [3, 6, 12], delta: 5, weeks: 3, hold: 90, joker: true }, levels: DEFAULT_LEVELS, rewards: { week: '', month: '', year: '' }, template: 'nujoom',
+  };
+  const kidsM = members.filter(m => m.role === 'kid'); const parentsM = members.filter(m => m.role === 'parent');
+  const wk = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() - 5 + 7) % 7)); return d.getTime(); })();
+  const entries = []; const W = 15;
+  // كل أسبوع فوق ٨٥٪ في كل المساحات، ويتحسنون شوي شوي
+  kidsM.forEach((k, ki) => {
+    const g = ageGroup(k.age);
+    for (let w = W; w >= 0; w--) {
+      const start = wk - w * 7 * day; const elapsed = w === 0 ? Math.max(1, Math.min(7, (now - wk) / day)) : 7;
+      const pct = w === 0 ? Math.min(0.97, 0.6 + elapsed * 0.06) : Math.min(1, 0.86 + (W - w) * 0.008 + ((ki + w) % 3) * 0.01);
+      const perArea = Math.round(50 * pct);
+      categories.forEach((c, ci) => {
+        const its0 = c.items.filter(x => ageMatch(x.ages, g)); const its = its0.length ? its0 : c.items; let left = perArea; let j = 0;
+        while (left > 0) {
+          const it = its[(j + w + ki) % its.length]; const reminded = (j + w + ci) % 9 === 0; const sc = reminded ? 5 : 10; left -= sc;
+          const at = Math.min(now - 60000, start + ((j * 7 + ci * 3 + ki) % Math.max(1, Math.floor(elapsed * 24))) * 3600e3 + 8 * 3600e3);
+          entries.push({ id: id('e'), kidId: k.id, catId: c.id, itemId: it.id, kind: 'item', desc: it.name, base: 10, selfLevel: reminded ? 'reminded' : 'init', score: sc, level: reminded ? 'reminded' : 'init', status: 'approved', createdAt: at, approvedAt: at + 1800e3, approvedBy: parentsM[j % parentsM.length].id, createdBy: k.id });
+          j++;
+        }
+      });
+    }
+  });
+  // نجوم فخر (الابن كتبها بنفسه والوالدين أعطوه كامل النقاط)
+  const PROUD = [
+    [0, 'قريت دعاء كميل مع جدي في الحسينية وساعدته بالمشي', 'رفعت راسنا 👑'], [0, 'شرحت لأخوي درس الرياضيات لين فهمه', 'هذا اللي نبيه منك 🌟'], [0, 'نظمت جدول مذاكرتي للاختبارات بنفسي', 'ما شاء الله عليك!'],
+    [1, 'سويت بطاقة شكر لمعلمتي', 'فخورين فيك 💛'], [1, 'رتبت غرفتي وغرفة أخوي بدون ما أحد يقول', 'الله يحفظك يا بطلة'], [1, 'تصدقت من مصروفي', 'ما شاء الله عليك!'],
+    [2, 'صليت مع بابا في المسجد', 'الله يحفظك يا بطل'], [2, 'ساعدت ماما في ترتيب السفرة', 'فخورين فيك 💛'],
+  ];
+  PROUD.forEach(([ki, desc, praise], i) => { const k = kidsM[ki % kidsM.length]; const at = now - (i * 2 + 1) * 3 * 3600e3; entries.push({ id: id('e'), kidId: k.id, catId: categories[(i * 3) % categories.length].id, kind: 'proud', desc, base: 10, selfLevel: 'init', score: 15, level: 'init', status: 'approved', star: true, praise, praisedBy: parentsM[i % parentsM.length].name, createdAt: at, approvedAt: at + 900e3, createdBy: k.id }); });
+  // طلبات تنتظر الاعتماد (عشان الوالدين يشوفون كيف)
+  entries.push({ id: id('e'), kidId: kidsM[1 % kidsM.length].id, catId: categories[3].id, itemId: categories[3].items[1].id, kind: 'item', desc: categories[3].items[1].name, base: 10, selfLevel: 'init', score: null, status: 'pending', createdAt: now - 25 * 60000, createdBy: kidsM[1 % kidsM.length].id });
+  entries.push({ id: id('e'), kidId: kidsM[2 % kidsM.length].id, catId: categories[4].id, kind: 'proud', desc: 'سقيت الزرع في الحوش بروحي', base: 10, selfLevel: 'init', score: null, status: 'pending', createdAt: now - 10 * 60000, createdBy: kidsM[2 % kidsM.length].id });
+  // مشاريع السنة وخطواتها
+  const step = (title, done) => ({ id: id('s'), title, done, ...(done ? { doneAt: now - day * 10 } : {}) });
+  const PROJ = [
+    [['📖', 'حفظ جزء عم', ['النبأ والنازعات', 'عبس والتكوير', 'الانفطار والمطففين', 'الانشقاق والبروج', 'الطارق والأعلى', 'الغاشية والفجر'], 4], ['💻', 'أتعلم برمجة بايثون', ['أساسيات', 'الشروط والحلقات', 'مشروع لعبة صغيرة', 'موقع شخصي'], 2], ['🏃', 'أركض ٥ كيلو', ['٢ كيلو', '٣ كيلو', '٤ كيلو', '٥ كيلو'], 3]],
+    [['🎨', 'معرض رسوماتي', ['١٠ رسمات', 'أتعلم الألوان المائية', 'أختار أحلى ١٠', 'المعرض في البيت'], 2], ['📚', 'أقرأ ٢٠ قصة', ['٥ قصص', '١٠ قصص', '١٥ قصة', '٢٠ قصة'], 3], ['🕌', 'أحفظ أدعية الصباح', ['دعاء الصباح', 'دعاء العهد', 'زيارة عاشوراء'], 1]],
+    [['🚲', 'أركب سيكل بدون عجلات', ['مع بابا', 'لحالي في الحوش', 'في الحديقة'], 2], ['🔤', 'أقرأ الحروف كلها', ['أ إلى خ', 'د إلى ض', 'ط إلى ق', 'ك إلى ي'], 3]],
+  ];
+  const projects = [];
+  kidsM.forEach((k, ki) => (PROJ[ki % PROJ.length]).forEach(([icon, title, steps, done], pi) => { const ss = steps.map((s, i) => step(s, i < done)); projects.push({ id: id('j'), memberId: k.id, icon, title, steps: ss, weekStep: ss[done]?.id || null, manualProgress: 0, year: new Date().getFullYear(), createdAt: now - (60 + pi) * day, createdBy: k.id }); }));
+  [[['🕋', 'رحلة عمرة للعائلة', ['جمع المبلغ', 'الحجز', 'تجهيز الأولاد', 'السفر'], 2], ['📘', 'أقرأ ١٢ كتاب', ['٣ كتب', '٦ كتب', '٩ كتب', '١٢ كتاب'], 3]], [['🌿', 'حديقة البيت', ['تصميم', 'زراعة', 'نظام ري'], 2], ['🧕', 'دورة تربية إيجابية', ['التسجيل', 'نص الدورة', 'الشهادة'], 2]]]
+    .forEach((list, pi) => parentsM[pi] && list.forEach(([icon, title, steps, done]) => { const ss = steps.map((s, i) => step(s, i < done)); projects.push({ id: id('j'), memberId: parentsM[pi].id, icon, title, steps: ss, weekStep: ss[done]?.id || null, manualProgress: 0, year: new Date().getFullYear(), createdAt: now - 90 * day, createdBy: parentsM[pi].id }); }));
+  // المكافآت والأمنيات
+  const R = (icon, name, kids = []) => ({ id: id('r'), icon, name, kids });
+  config.rewardPlan = {
+    week: [R('🍽️', 'يختار وجبة العشاء'), R('👨‍👦', 'وقت خاص مع بابا'), R('📖', 'يختار قصة النوم', [kidsM[2]?.id].filter(Boolean))],
+    month: [R('🏎️', 'كارتنق', [kidsM[0]?.id, kidsM[1]?.id].filter(Boolean)), R('🤸', 'ترامبولين', [kidsM[2]?.id].filter(Boolean)), R('✉️', 'رسالة بخط يد بابا: ليش فخور فيه')],
+    season: [R('🐎', 'ركوب خيل'), R('🏅', 'ميدالية معدن حقيقية (برونزي/فضي/ذهبي)'), R('🎣', 'رحلة صيد بالقارب', [kidsM[0]?.id].filter(Boolean))],
+    year: [R('🕋', 'عمرة أو زيارة للعتبات'), R('✈️', 'رحلة خاصة مع بابا لحاله', [kidsM[0]?.id].filter(Boolean))],
+    cash: { on: true, base: 100, rank: [30, 20, 10], split: { spend: 50, save: 30, charity: 20 } },
+  };
+  config.wishes = [{ id: id('w'), kidId: kidsM[0].id, icon: '🤿', name: 'دورة غوص', period: 'season', status: 'new', at: now - 3600e3 }, { id: id('w'), kidId: kidsM[1 % kidsM.length].id, icon: '📚', name: 'كتاب يختاره', period: 'month', status: 'ok', at: now - 5 * day }];
+  // دوري مع عوائل افتراضية
+  const fam = (title, list) => ({ title, weekKey: wk, kids: list.map(([name, avatar, color, age, pct, streak, tier]) => ({ id: id('x'), name, avatar, color, age, group: age < 8 ? 'small' : age < 13 ? 'mid' : 'big', pct, streak, tier: tier || '' })) });
+  const lid = 'Lshow'; config.leagues = [{ lid, name: pre.league, code: 'SHOW26' }];
+  const leagues = { [lid]: { name: pre.league, code: 'SHOW26', members: ['f1', 'f2', 'f3', 'demo'], createdBy: 'f1', groupNames: {}, scores: {
+    f1: fam('بيت عمو سالم', [['خالد', '🦊', '#3fa7f5', 14, 84, 7, '🥈'], ['جود', '🌸', '#ff7eb6', 9, 88, 5, '🥉'], ['عبدالله', '🐣', '#2ecc71', 6, 79, 2]]),
+    f2: fam('بيت خالو فهد', [['ريم', '🌙', '#9b6bff', 17, 91, 12, '🥇'], ['فيصل', '⚽', '#ff9f43', 11, 86, 4, '🥉'], ['لولوة', '🦋', '#00b3a4', 7, 83, 3, '🥉']]),
+    f3: fam('بيت عمو ناصر', [['مريم', '🔭', '#e74c3c', 19, 87, 6, '🥈'], ['يوسف', '🐯', '#1abc9c', 10, 81, 3, '🥉']]),
+  } } };
+  return { config, entries, projects, leagues };
+}
+function startShowcase(pre = SHOWCASE_GENERIC) {
+  const d = buildShowcase(pre);
+  localStorage.setItem('nj_demo_config', JSON.stringify({ ...d.config, joinCode: 'DEMO' }));
+  localStorage.setItem('nj_demo_entries', JSON.stringify(d.entries));
+  localStorage.setItem('nj_demo_projects', JSON.stringify(d.projects));
+  localStorage.setItem('nj_demo_leagues', JSON.stringify(d.leagues));
+  localStorage.setItem('nj_showcase', '1');
+  ['nj_session', 'nj_last_snapshot'].forEach(k => localStorage.removeItem(k));
+  Object.keys(localStorage).filter(k => /^nj_(badges|seen_star)_/.test(k)).forEach(k => localStorage.removeItem(k));
+}
+// "ابدأ عائلتك": يمسح العائلة النموذجية ويبدأ من الصفر
+function endShowcase() {
+  Object.keys(localStorage).filter(k => /^nj_(demo_(config|entries|projects|leagues|devices)$|badges_|seen_star_|showcase$|session$)/.test(k)).forEach(k => localStorage.removeItem(k));
+  localStorage.setItem('nj_showcase_done', '1');
+  location.hash = ''; location.reload();
+}
+
 // ---------- التشغيل ----------
 async function start() {
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
@@ -294,11 +399,13 @@ async function start() {
   // نعرض آخر نسخة محفوظة على طول (عشان الشاشة تفتح بسرعة حتى بدون نت)
   try {
     const snap = JSON.parse(localStorage.getItem(LS.snapshot));
-    if (snap?.config && window.FIREBASE_CONFIG && snap.fid && snap.fid === localStorage.getItem(LS.family)) { Object.assign(state, { config: snap.config, entries: snap.entries || [], projects: snap.projects || [], configKnown: true }); }
+    if (snap?.config && window.FIREBASE_CONFIG && !showcaseActive() && snap.fid && snap.fid === localStorage.getItem(LS.family)) { Object.assign(state, { config: snap.config, entries: snap.entries || [], projects: snap.projects || [], configKnown: true }); }
   } catch {}
 
   try {
-    store = window.FIREBASE_CONFIG ? await firebaseStore(window.FIREBASE_CONFIG) : localStore();
+    const qs = new URLSearchParams(location.search);
+    if (window.SHOWCASE_AUTO && !qs.get('join') && !qs.get('league') && !lq && !j && !localStorage.getItem('nj_family') && !localStorage.getItem('nj_demo_config') && !localStorage.getItem('nj_showcase_done')) startShowcase(window.SHOWCASE_PRESET || SHOWCASE_GENERIC);
+    store = window.FIREBASE_CONFIG && !showcaseActive() ? await firebaseStore(window.FIREBASE_CONFIG) : localStore();
   } catch (err) {
     console.error(err);
     if (state.config) { toast('ما في اتصال، نعرض آخر بيانات محفوظة'); render(true); return; }
@@ -368,9 +475,15 @@ async function shareInvite(code) {
   navigator.clipboard?.writeText(`${text}\n${url}`).then(() => toast('انسخ الرابط ✅'), () => toast(url, 6000));
 }
 
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('#endShow'); if (!b) return;
+  if (b.dataset.armed) return endShowcase();
+  b.dataset.armed = '1'; b.textContent = 'متأكد؟ بيتصفر كل شيء. اضغط مرة ثانية';
+});
 function banners() {
   let h = '';
-  if (store?.mode === 'demo') h += `<div class="demo-banner">🧪 وضع التجربة: البيانات محفوظة على هذا الجهاز فقط لين نربط قاعدة البيانات</div>`;
+  if (showcaseActive()) h += `<div class="show-banner">✨ هذي عائلة نموذجية عشان تشوف كل شيء. لما تجهز: <button id="endShow">🚀 ابدأ عائلتك من الصفر</button></div>`;
+  else if (store?.mode === 'demo') h += `<div class="demo-banner">🧪 وضع التجربة: البيانات محفوظة على هذا الجهاز فقط لين نربط قاعدة البيانات</div>`;
   if (!state.online) h += `<div class="offline-banner">📡 ما في إنترنت حاليًا. نعرض آخر بيانات، واللي تسجله ينرسل أول ما يرجع النت</div>`;
   return h;
 }
@@ -402,6 +515,7 @@ function welcomeView() {
           <button class="btn green block" id="join" style="margin-top:12px" ${busy ? 'disabled' : ''}>${busy ? 'لحظة…' : 'انضمام'}</button>
           <button class="btn ghost block" id="back" style="margin-top:10px">رجوع</button></div>`
       : `<button class="btn green block big-choice" id="new"><span>✨</span>أسوي عائلة جديدة<small>لولي الأمر: تجهزها في دقيقتين</small></button>
+         <button class="btn block big-choice show-choice" id="showcase"><span>👀</span>شوف عائلة نموذجية<small>جولة في كل المميزات قبل ما تبدأ</small></button>
          ${demo ? '' : `<button class="btn blue block big-choice" id="have"><span>🔑</span>عندي رمز عائلة<small>لجوال الابن أو الأم، أو شاشة البيت</small></button>`}`}
     </div>`;
     if (joining) {
@@ -417,6 +531,7 @@ function welcomeView() {
       };
     } else {
       $('#new').onclick = () => { ui.creating = true; render(true); };
+      $('#showcase').onclick = () => { localStorage.removeItem('nj_showcase_done'); startShowcase(); location.reload(); };
       $('#have') && ($('#have').onclick = () => { joining = true; draw(); });
     }
   };
@@ -553,7 +668,7 @@ function loginView() {
   };
   const drawPin = () => {
     app.innerHTML = `${banners()}<div class="wrap"><div class="pinpad">
-      <div class="hero">${face(picked, 'av big-av')}<h1>هلا ${esc(picked.name)}</h1><p class="muted">اكتب رمزك</p></div>
+      <div class="hero">${face(picked, 'av big-av')}<h1>هلا ${esc(picked.name)}</h1><p class="muted">اكتب رمزك</p>${showcaseActive() ? `<p class="small muted">في العرض النموذجي الرمز: <b>${esc(picked.pin)}</b></p>` : ''}</div>
       <div class="pin-dots">${[0, 1, 2, 3].map(i => `<span class="${i < typed.length ? 'on' : ''}"></span>`).join('')}</div>
       <div class="keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-n="${n}">${n}</button>`).join('')}<button data-b="back">↩︎</button><button data-n="0">0</button><button data-b="del">⌫</button></div>
     </div></div>`;
