@@ -192,7 +192,7 @@ async function firebaseStore(cfg) {
       if (!fid()) return;
       const lost = err => { console.error(err); if (err.code === 'permission-denied') h.lost?.(); };
       unsubs.push(F.onSnapshot(fam(), { includeMetadataChanges: true }, s => h.config(s.exists() ? s.data() : null, s.metadata.fromCache), lost));
-      const since = periodStart('year') - 8 * 86400000;
+      const since = Date.now() - 400 * 86400000;
       unsubs.push(F.onSnapshot(F.query(col('entries'), F.where('createdAt', '>=', since)), s => h.col('entries', s.docs.map(d => ({ ...d.data(), id: d.id }))), lost));
       unsubs.push(F.onSnapshot(col('projects'), s => h.col('projects', s.docs.map(d => ({ ...d.data(), id: d.id }))), lost));
     },
@@ -410,7 +410,8 @@ function setupView() {
         ],
         categories: t.categories.map(c => ({ ...c, items: c.items.map(x => JSON.parse(JSON.stringify({ ...x, id: uid('i') }))) })),
         values: t.values,
-        settings: { weekStart: 5, maxPoints: 10, weeklyTarget: w.period === 'day' ? Math.round(t.target / 6) : t.target, period: w.period, scoring: w.scoring, remindedPct: 50, defaultPts: 5 },
+        settings: { weekStart: 5, maxPoints: 10, weeklyTarget: w.period === 'day' ? Math.round(t.target / 6) : t.target, period: w.period, scoring: w.scoring, remindedPct: 50, defaultPts: 10 },
+        badges: { good: 80, tiers: [3, 6, 12], delta: 5, weeks: 3, hold: 90, joker: true },
         levels: DEFAULT_LEVELS,
         rewards: { week: '', month: '', year: '' },
         template: w.template,
@@ -543,9 +544,89 @@ function projectsEditor(el, memberId, editorId) {
   return { update: () => safeUpdate(el, draw) };
 }
 
+// ---------- الأوسمة: أول إنجاز، الاستمرارية، التحسن ----------
+// كل مساحة لها هدف أسبوعي (هدف الأسبوع ÷ عدد المساحات)، ونسبة الأسبوع = المحصّل ÷ الهدف
+const badgeCfg = () => ({ good: 80, tiers: [3, 6, 12], delta: 5, weeks: 3, hold: 90, joker: true, ...(state.config?.badges || {}) });
+const areaTarget = () => { const s = settings(); return s.areaTarget || Math.max(1, Math.round(s.weeklyTarget / Math.max(1, state.config.categories.length))); };
+const TIER = [{ id: 'bronze', icon: '🥉', name: 'برونزي' }, { id: 'silver', icon: '🥈', name: 'فضي' }, { id: 'gold', icon: '🥇', name: 'ذهبي' }];
+
+function analyzeSeries(pcts, weekStarts) {
+  const b = badgeCfg(); const n = pcts.length - 1; // آخر أسبوع = الأسبوع الحالي (لسه ما خلص)
+  let first = null, streak = 0, best = 0, jokerMonth = null, rises = 0, impCount = 0, prev = null;
+  for (let i = 0; i < n; i++) {
+    const p = pcts[i]; const good = p >= b.good;
+    if (good) { if (first === null) first = weekStarts[i]; streak++; best = Math.max(best, streak); }
+    else {
+      const mo = new Date(weekStarts[i]).getMonth() + '-' + new Date(weekStarts[i]).getFullYear();
+      if (b.joker && streak > 0 && jokerMonth !== mo) jokerMonth = mo; // أسبوع الجوكر: ما يكسر الاستمرارية
+      else streak = 0;
+    }
+    if (prev !== null) {
+      const up = p >= prev + b.delta || (p >= b.hold && prev >= b.hold); // الثبات فوق ٩٠٪ ينحسب صعود
+      if (up) { rises++; if (rises >= b.weeks) { impCount++; rises = 0; } } else rises = 0;
+    }
+    prev = p;
+  }
+  const now = pcts[n] || 0; const liveStreak = streak + (now >= b.good ? 1 : 0);
+  const tierIdx = b.tiers.reduce((t, need, i) => (best >= need ? i : t), -1);
+  const nextNeed = b.tiers.find(x => x > best);
+  return { first, streak, liveStreak, best, tier: tierIdx >= 0 ? TIER[tierIdx] : null, nextNeed, impCount, rises, now: Math.round(now) };
+}
+
+function badgeStats(kidId) {
+  const cats = state.config.categories; const aT = areaTarget(); const wT = Math.max(1, settings().weeklyTarget);
+  const mine = state.entries.filter(e => e.kidId === kidId && e.status === 'approved' && e.score > 0);
+  const cur = periodStart('week');
+  const startMs = mine.length ? Math.min(cur, ...mine.map(e => periodStart('week', new Date(e.createdAt)))) : cur;
+  const weeks = []; for (let d = new Date(startMs); d.getTime() <= cur; d.setDate(d.getDate() + 7)) weeks.push(periodStart('week', d));
+  const idx = new Map(weeks.map((w, i) => [w, i]));
+  const tot = weeks.map(() => 0); const byCat = Object.fromEntries(cats.map(c => [c.id, weeks.map(() => 0)]));
+  for (const e of mine) { const i = idx.get(periodStart('week', new Date(e.createdAt))); if (i === undefined) continue; tot[i] += e.score; if (byCat[e.catId]) byCat[e.catId][i] += e.score; }
+  const pct = (v, t) => Math.min(100, (v / t) * 100);
+  return {
+    overall: analyzeSeries(tot.map(v => pct(v, wT)), weeks),
+    areas: Object.fromEntries(cats.map(c => [c.id, analyzeSeries(byCat[c.id].map(v => pct(v, aT)), weeks)])),
+  };
+}
+// قائمة الأوسمة المحققة (عشان نحتفل بالجديد منها)
+function badgeKeys(st) {
+  const keys = [];
+  const add = (area, a) => { if (a.first) keys.push(`${area}|first`); if (a.tier) keys.push(`${area}|tier|${a.tier.id}`); for (let i = 1; i <= a.impCount; i++) keys.push(`${area}|imp|${i}`); };
+  add('all', st.overall); Object.entries(st.areas).forEach(([k, a]) => add(k, a));
+  return keys;
+}
+function badgeLabel(key) {
+  const [area, kind, x] = key.split('|');
+  const where = area === 'all' ? 'في المجموع' : `في ${cat(area).name}`;
+  if (kind === 'first') return { icon: '🌟', title: 'وسام أول إنجاز', text: `أول أسبوع تتعدى فيه ${badgeCfg().good}٪ ${where}` };
+  if (kind === 'tier') { const t = TIER.find(z => z.id === x); return { icon: t.icon, title: `وسام الاستمرارية ${t.name}`, text: `أسابيع متتالية فوق ${badgeCfg().good}٪ ${where} 🔥` }; }
+  return { icon: '📈', title: 'وسام التحسن', text: `تحسنت ${badgeCfg().weeks} أسابيع ورا بعض ${where}` };
+}
+function newBadges(kidId, scope) {
+  if (!state.loaded.entries) return [];
+  const keys = badgeKeys(badgeStats(kidId)); const lsKey = `nj_badges_${scope}_${kidId}`;
+  const prev = localStorage.getItem(lsKey);
+  localStorage.setItem(lsKey, JSON.stringify(keys));
+  if (prev === null) return []; // أول مرة: نحفظ بدون احتفال
+  const seen = new Set(JSON.parse(prev)); return keys.filter(k => !seen.has(k));
+}
+function badgesCard(k) {
+  const st = badgeStats(k.id); const b = badgeCfg();
+  const row = (icon, name, a) => `<div class="bdg-row"><span class="bdg-name">${icon} ${esc(name)}</span>
+    <span class="bdg-bar"><span style="width:${a.now}%"></span><em>${a.now}%</em></span>
+    <span class="bdg-icons">${a.first ? '<i title="أول إنجاز">🌟</i>' : ''}${a.tier ? `<i>${a.tier.icon}</i>` : ''}${a.liveStreak ? `<i class="flame">🔥${a.liveStreak}</i>` : ''}${a.impCount ? `<i>📈${a.impCount > 1 ? '×' + a.impCount : ''}</i>` : ''}</span></div>`;
+  const o = st.overall;
+  const hint = o.nextNeed ? `🔥 ${o.liveStreak ? `عندك ${o.liveStreak} ${o.liveStreak === 1 ? 'أسبوع' : 'أسابيع'} فوق ${b.good}٪` : `اوصل ${b.good}٪ هالأسبوع وتبدأ شعلتك`} · وسام ${TIER[b.tiers.indexOf(o.nextNeed)]?.name || ''} عند ${o.nextNeed}` : '🥇 وصلت لأعلى وسام استمرارية!';
+  return `<div class="card badges"><h3 style="margin-top:0">🏅 أوسمتي</h3>
+    <div class="small muted" style="margin-bottom:8px">${hint}${o.rises ? ` · 📈 ${o.rises} من ${b.weeks} أسابيع تحسن` : ''}</div>
+    ${row('⭐', 'المجموع', o)}
+    ${state.config.categories.map(c => row(c.icon, c.name, st.areas[c.id])).join('')}
+    <div class="small muted" style="margin-top:8px">🌟 أول مرة فوق ${b.good}٪ · 🔥 أسابيع ورا بعض فوق ${b.good}٪ (🥉${b.tiers[0]} 🥈${b.tiers[1]} 🥇${b.tiers[2]}) · 📈 ${b.weeks} أسابيع تحسن ورا بعض</div></div>`;
+}
+
 // ---------- لوحة الأبناء ----------
 // النقاط: كل بند له نقاط. "بادرت بنفسي" = كاملة، "بعد التذكير" = جزء منها (من الإعدادات)
-const basePts = it => Number(it?.pts) || settings().defaultPts || 5;
+const basePts = it => Number(it?.pts) || settings().defaultPts || 10;
 const levelPts = (base, level) => (level === 'init' ? base : level === 'reminded' ? Math.max(1, Math.round(base * (settings().remindedPct ?? 50) / 100)) : 0);
 // "شيء أفتخر فيه" لما ياخذ النقاط كاملة: يصير نجمة فخر، وياخذ زيادة، ويحتفلون فيه بالجوال والشاشة
 const proudBonus = base => Math.max(1, Math.round(base * (settings().proudBonusPct ?? 50) / 100));
@@ -566,6 +647,7 @@ function kidView() {
     <div id="pane-log">
       <button class="proud-btn" id="proudBtn"><span>🌟</span><b>سويت شيء أفتخر فيه!</b><small>اكتبه بكلامك، وبابا وماما يقيمونه</small></button>
       <div class="card" id="formCard"></div>
+      <div id="badges"></div>
       <div id="wall"></div>
       <div class="card"><h3 style="margin-top:0">آخر إنجازاتي</h3><div id="list"></div></div>
     </div>
@@ -608,7 +690,7 @@ function kidView() {
       $('#cancelP').onclick = () => { f.proud = false; drawForm(); };
       $('#send').onclick = () => {
         const desc = $('#desc').value.trim(); if (!desc) return toast('اكتب شنو سويت');
-        store.add('entries', { kidId: me().id, catId: f.cat || state.config.categories[0]?.id, kind: 'proud', desc, base: settings().defaultPts || 5, selfLevel: 'init', score: null, status: 'pending', createdAt: Date.now(), createdBy: me().id }).catch(fail);
+        store.add('entries', { kidId: me().id, catId: f.cat || state.config.categories[0]?.id, kind: 'proud', desc, base: settings().defaultPts || 10, selfLevel: 'init', score: null, status: 'pending', createdAt: Date.now(), createdBy: me().id }).catch(fail);
         f.proud = false; f.cat = null; drawForm(); toast('🌟 حلو! انرسل لبابا وماما');
       };
       return;
@@ -648,6 +730,9 @@ function kidView() {
       if (first || fresh.length) localStorage.setItem(seenKey, JSON.stringify(stars.map(e => e.id)));
       if (!first && fresh.length) celebratePhone(fresh[0]);
     }
+    $('#badges').innerHTML = badgesCard(k);
+    const nb = session().asParent ? [] : newBadges(k.id, 'phone');
+    if (nb.length) { const l = badgeLabel(nb[0]); const box = $('#celebrate'); box.innerHTML = `<div class="msg gold"><div class="e">${l.icon}</div><div class="t">${esc(l.title)}!</div><div class="s">${esc(l.text)}</div></div>`; box.hidden = false; box.style.pointerEvents = 'auto'; confetti(50); const close = () => { box.hidden = true; box.style.pointerEvents = ''; }; box.onclick = close; setTimeout(close, 7000); }
     const mine = sortedEntries().filter(e => e.kidId === k.id && e.status !== 'missed').slice(0, 30);
     $('#list').innerHTML = mine.length ? mine.map(e => entryRow(e)).join('') : `<div class="empty"><span class="ic">🌱</span>ما سجلت شيء للحين. يلا أول إنجاز!</div>`;
     goals.update();
@@ -763,7 +848,7 @@ function approveTab(el, me) {
     const pend = sortedEntries().filter(e => e.status === 'pending' && member(e.kidId));
     if (!pend.length) { el.innerHTML = `<div class="card empty"><span class="ic">🎉</span>ما في شيء بانتظار الاعتماد</div>`; return; }
     el.innerHTML = pend.map(e => {
-      const k = member(e.kidId); const c = cat(e.catId); const b = base[e.id] ?? (Number(e.base) || settings().defaultPts || 5);
+      const k = member(e.kidId); const c = cat(e.catId); const b = base[e.id] ?? (Number(e.base) || settings().defaultPts || 10);
       const said = e.kind === 'proud' ? '🌟 شيء يفتخر فيه' : e.selfLevel ? `يقول: ${LEVELS[e.selfLevel]?.icon} ${LEVELS[e.selfLevel]?.kid}` : '';
       return `<div class="card appr ${e.kind === 'proud' ? 'proud' : ''}">
         <div class="row"><span style="font-size:34px">${esc(k.avatar)}</span><div class="grow"><b>${esc(k.name)}</b><div class="small muted">${esc(c.icon)} ${esc(c.name)} · ${fmtDate(e.createdAt, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</div></div></div>
@@ -782,14 +867,14 @@ function approveTab(el, me) {
     }).join('');
     $$('[data-dec],[data-inc]', el).forEach(btn => btn.onclick = () => {
       const id = btn.dataset.dec || btn.dataset.inc; const e = state.entries.find(x => x.id === id);
-      const cur = base[id] ?? (Number(e.base) || settings().defaultPts || 5);
+      const cur = base[id] ?? (Number(e.base) || settings().defaultPts || 10);
       base[id] = clamp(cur + (btn.dataset.inc ? 1 : -1), 1, 50); update();
     });
     $$('[data-praise]', el).forEach(btn => btn.onclick = () => { praise[btn.dataset.praise] = btn.dataset.t; const i = $(`[data-praisein="${btn.dataset.praise}"]`, el); if (i) i.value = btn.dataset.t; });
     $$('[data-praisein]', el).forEach(i => i.oninput = () => { praise[i.dataset.praisein] = i.value; });
     $$('[data-ok]', el).forEach(btn => btn.onclick = () => {
       const e = state.entries.find(x => x.id === btn.dataset.ok); const lv = btn.dataset.lv;
-      const b = base[e.id] ?? (Number(e.base) || settings().defaultPts || 5);
+      const b = base[e.id] ?? (Number(e.base) || settings().defaultPts || 10);
       const star = e.kind === 'proud' && lv === 'init';
       const score = levelPts(b, lv) + (star ? proudBonus(b) : 0);
       const patch = lv === 'none' ? { status: 'rejected', score: 0, level: null } : { status: 'approved', score, base: b, level: lv, star, praise: (praise[e.id] || '').trim().slice(0, 140), praisedBy: me.name };
@@ -808,7 +893,7 @@ function addTab(el, me) {
     const c = cat(a.cat);
     const its = (c.items || []).filter(x => !a.kids.length || a.kids.some(k => itemsFor(c, k).includes(x)));
     const chosen = its.find(x => x.id === a.item);
-    const b = a.free ? (a.pts || settings().defaultPts || 5) : basePts(chosen);
+    const b = a.free ? (a.pts || settings().defaultPts || 10) : basePts(chosen);
     el.innerHTML = `<div class="card">
       <p class="muted small" style="margin-top:0">شفت منهم شيء حلو؟ سجله بضغطتين ⭐</p>
       <label class="f" style="margin-top:0">لمين؟</label>
@@ -948,7 +1033,15 @@ function settingsTab(el) {
         <div class="row"><input class="t" type="time" id="st" value="${esc(d.settings.speakTime || '19:30')}" style="flex:1"><label class="row small"><input type="checkbox" id="so" ${d.settings.speakOn !== false ? 'checked' : ''}> مفعّلة</label></div>
         <p class="small muted" style="margin:4px 0 0">الشاشة تمدح متصدر الأسبوع وتشجع الباقين بشكل جماعي (بدون ما تذكر مين الأخير).</p>
         <button class="btn blue sm" id="annNow" style="margin-top:8px">📣 خل الشاشة تتكلم الحين</button>
-        <label class="f">نقاط "شيء أفتخر فيه" المقترحة</label><input class="t" id="dp" inputmode="numeric" value="${d.settings.defaultPts || 5}"></div>
+        <label class="f">نقاط "شيء أفتخر فيه" المقترحة</label><input class="t" id="dp" inputmode="numeric" value="${d.settings.defaultPts || 10}"></div>
+      <div class="card"><h3 style="margin-top:0">🏅 الأوسمة</h3>
+        <p class="small muted" style="margin-top:0">كل مساحة هدفها الأسبوعي ${Math.max(1, Math.round((d.settings.weeklyTarget || 400) / Math.max(1, d.categories.length)))} نقطة (هدف الأسبوع ÷ عدد المساحات).</p>
+        <div class="bset"><label>🌟 النسبة المطلوبة</label><input class="t" data-b="good" inputmode="numeric" value="${(d.badges || {}).good ?? 80}"><span>%</span></div>
+        <div class="bset"><label>🔥 أسابيع البرونزي / الفضي / الذهبي</label><input class="t" data-bt="0" inputmode="numeric" value="${((d.badges || {}).tiers || [3, 6, 12])[0]}"><input class="t" data-bt="1" inputmode="numeric" value="${((d.badges || {}).tiers || [3, 6, 12])[1]}"><input class="t" data-bt="2" inputmode="numeric" value="${((d.badges || {}).tiers || [3, 6, 12])[2]}"></div>
+        <div class="bset"><label>📈 أسابيع التحسن المتتالية</label><input class="t" data-b="weeks" inputmode="numeric" value="${(d.badges || {}).weeks ?? 3}"></div>
+        <div class="bset"><label>📈 أقل زيادة كل أسبوع</label><input class="t" data-b="delta" inputmode="numeric" value="${(d.badges || {}).delta ?? 5}"><span>%</span></div>
+        <div class="bset"><label>الثبات فوق هالنسبة ينحسب تحسن</label><input class="t" data-b="hold" inputmode="numeric" value="${(d.badges || {}).hold ?? 90}"><span>%</span></div>
+        <label class="row small" style="margin-top:6px"><input type="checkbox" id="joker" ${(d.badges || {}).joker !== false ? 'checked' : ''}> 🃏 أسبوع جوكر بالشهر (مرض أو سفر) ما يكسر الاستمرارية</label></div>
       <div class="card"><h3 style="margin-top:0">🏅 رسائل التشجيع</h3><p class="small muted" style="margin-top:0">تظهر للطفل في جواله فقط حسب نقاط أسبوعه (من كم نقطة تبدأ)</p>
         ${d.levels.map((l, i) => `<div class="lvl-row"><input class="t icon" value="${esc(l.icon)}" data-l="${i}" data-k="icon"><input class="t" value="${esc(l.label)}" data-l="${i}" data-k="label"><input class="t" inputmode="numeric" value="${l.min}" data-l="${i}" data-k="min"></div>`).join('')}</div>
       <div class="card"><h3 style="margin-top:0">🎁 المكافآت</h3><p class="small muted" style="margin-top:0">تظهر في أسفل الشاشة. (برنامج المكافآت الكامل بنضيفه بعدين)</p>
@@ -989,10 +1082,14 @@ function settingsTab(el) {
     $$('[data-rm]', el).forEach(b => b.onclick = () => { d.members.splice(+b.dataset.rm, 1); draw(); });
     $$('[data-rmc]', el).forEach(b => b.onclick = () => { d.categories.splice(+b.dataset.rmc, 1); draw(); });
     $$('[data-addm]', el).forEach(b => b.onclick = () => { const role = b.dataset.addm; const n = d.members.filter(m => m.role === 'kid').length; d.members.push({ id: uid(role === 'kid' ? 'k' : 'p'), role, name: '', pin: '', avatar: role === 'kid' ? AVATARS[n % 16] : '🧔', color: role === 'kid' ? COLORS[n % COLORS.length] : '#e67e22' }); draw(); });
-    $('#addCat', el).onclick = () => { d.categories.push({ id: uid('c'), name: '', icon: '⭐', items: [{ id: uid('i'), name: 'مبادرة', pts: 8, initiative: true }] }); openCat = d.categories.length - 1; draw(); };
+    $('#addCat', el).onclick = () => { d.categories.push({ id: uid('c'), name: '', icon: '⭐', items: [{ id: uid('i'), name: 'مبادرة', pts: 10, initiative: true }] }); openCat = d.categories.length - 1; draw(); };
     $('#wt', el).oninput = e => (d.settings.weeklyTarget = parseInt(e.target.value, 10) || 400);
     $('#ws', el).onchange = e => (d.settings.weekStart = +e.target.value);
-    $('#dp', el).oninput = e => (d.settings.defaultPts = parseInt(e.target.value, 10) || 5);
+    $('#dp', el).oninput = e => (d.settings.defaultPts = parseInt(e.target.value, 10) || 10);
+    d.badges = { good: 80, tiers: [3, 6, 12], delta: 5, weeks: 3, hold: 90, joker: true, ...(d.badges || {}) };
+    $$('[data-b]', el).forEach(i => i.oninput = () => { d.badges[i.dataset.b] = parseInt(i.value, 10) || 0; });
+    $$('[data-bt]', el).forEach(i => i.oninput = () => { d.badges.tiers = [...d.badges.tiers]; d.badges.tiers[+i.dataset.bt] = parseInt(i.value, 10) || 1; });
+    $('#joker', el).onchange = e => (d.badges.joker = e.target.checked);
     $('#ftitle', el).oninput = e => (d.title = e.target.value);
     if ($('#shareCode', el)) $('#shareCode', el).onclick = () => shareInvite(code);
     $$('[data-sc]', el).forEach(b => b.onclick = () => { d.settings.scoring = b.dataset.sc; draw(); });
@@ -1116,6 +1213,14 @@ function displayView() {
   };
   const drawValues = () => { $('#vals').innerHTML = (state.config.values || []).map(v => `<span>${esc(v)}</span>`).join(''); };
 
+  // الشعلة: تكبر مع كل أسبوع متتالي فوق الهدف
+  let statsCache = {};
+  const flameOf = (kidId, area, small) => {
+    const st = statsCache[kidId] || (statsCache[kidId] = badgeStats(kidId));
+    const a = area === 'all' ? st.overall : st.areas[area]; if (!a || !a.liveStreak) return '';
+    const size = Math.min(1 + a.liveStreak * 0.12, 2.2);
+    return small ? (a.liveStreak >= 2 ? `<i class="cb-flame" style="font-size:${(1.6 * size).toFixed(1)}vh">🔥</i>` : '') : ` <span class="pod-flame" style="font-size:${(2.6 * size).toFixed(1)}vh">🔥<small>${a.liveStreak}</small></span>`;
+  };
   // المشهد الأساسي: فوق منصة التتويج (المجموع الكلي)، وتحت بارات كل مجال جنب بعض
   const drawMain = () => {
     const ks = kids(); const cs = state.config.categories; const tgt = settings().weeklyTarget;
@@ -1130,7 +1235,7 @@ function displayView() {
       const bump = lastPts[x.k.id] !== undefined && lastPts[x.k.id] !== x.t.pts; lastPts[x.k.id] = x.t.pts;
       return `<div class="pod">
         <div class="pod-face">${lead ? '<div class="crown">👑</div>' : ''}<div class="decor">${decorHtml(dec.items)}</div>${faceHtml(x.k, dec.tier, 'kav')}</div>
-        <div class="pod-name">${esc(x.k.name)}</div>
+        <div class="pod-name">${esc(x.k.name)}${flameOf(x.k.id, 'all')}</div>
         <div class="pod-block" style="height:${heights[x.rank] || 26}%;--c:${esc(x.k.color)}">
           <div class="pod-rank">${medal[x.rank] || x.rank}</div>
           <div class="pod-pts ${bump ? 'bump' : ''}">${x.t.pts}<small> نقطة</small></div>
@@ -1141,7 +1246,7 @@ function displayView() {
     const maxV = Math.max(1, ...tot.flatMap(t => cs.map(c => t.byCat[c.id] || 0)));
     const bars = `<div class="clusters">${cs.map(c => `<div class="cluster">
       <div class="cl-bars">${ks.map((k, i) => { const v = tot[i].byCat[c.id] || 0; const best = v > 0 && v === Math.max(...tot.map(t => t.byCat[c.id] || 0));
-        return `<div class="cb"><div class="cb-col" style="height:${4 + (v / maxV) * 96}%;--c:${esc(k.color)}"><div class="cb-top">${best ? '<i>⭐</i>' : ''}<b>${v}</b>${faceHtml(k, 0, 'cb-face')}</div></div></div>`; }).join('')}</div>
+        return `<div class="cb"><div class="cb-col" style="height:${4 + (v / maxV) * 96}%;--c:${esc(k.color)}"><div class="cb-top">${flameOf(k.id, c.id, true)}${best ? '<i>⭐</i>' : ''}<b>${v}</b>${faceHtml(k, 0, 'cb-face')}</div></div></div>`; }).join('')}</div>
       <div class="cl-name"><span>${esc(c.icon)}</span>${esc(c.name)}</div>
     </div>`).join('')}</div>`;
     const daysLeft = P() === 'day' ? 0 : 7 - Math.floor((Date.now() - periodStart('week')) / 86400000);
@@ -1214,6 +1319,8 @@ function displayView() {
     // زر "خل الشاشة تتكلم الحين" من لوحة الوالدين
     const at = state.config.announceAt || 0;
     if (at > lastAnnounceAt) { lastAnnounceAt = at; if (Date.now() - at < 5 * 60000) announce(); }
+    statsCache = {};
+    if (ready) kids().forEach(k => newBadges(k.id, 'display').forEach(key => { const l = badgeLabel(key); queue.push({ kid: k, title: `${l.icon} ${k.name}: ${l.title}!`, text: l.text, ms: 7000, gold: true, speak: `مبروك يا ${k.name}، ${l.title}` }); }));
     drawValues(); drawScene(); drawFoot(); showNext();
   };
 

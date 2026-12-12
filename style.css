@@ -378,3 +378,20 @@ body.display-mode { background: linear-gradient(180deg, #7fd3ff 0%, #b8ecff 50%,
 .theme-tile b.lt { color: #fff; }
 .theme-tile em { position: absolute; top: -8px; left: -4px; background: #ffc24b; color: #3b2a1a; font-style: normal; font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 999px; }
 .theme-tile.on { border-color: var(--accent); transform: scale(1.04); }
+
+/* ---------- الأوسمة ---------- */
+.badges .bdg-row { display: grid; grid-template-columns: 1.3fr 1fr auto; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
+.bdg-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bdg-bar { position: relative; height: 16px; background: #f3ead9; border-radius: 999px; overflow: hidden; }
+.bdg-bar span { display: block; height: 100%; background: linear-gradient(90deg, #ffc24b, #ff9f43); border-radius: 999px; }
+.bdg-bar em { position: absolute; inset: 0; text-align: center; font-style: normal; font-size: 11px; font-weight: 800; line-height: 16px; }
+.bdg-icons { display: flex; gap: 2px; font-style: normal; min-width: 40px; justify-content: flex-end; }
+.bdg-icons i { font-style: normal; }
+.bdg-icons .flame { font-size: 13px; font-weight: 800; color: #e8590c; }
+.bset { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 14px; font-weight: 700; }
+.bset label { flex: 1; }
+.bset input { width: 62px; text-align: center; padding: 6px; }
+.pod-flame { display: inline-block; animation: flick 1s ease-in-out infinite; vertical-align: middle; }
+.pod-flame small { font-size: .5em; font-weight: 800; color: #e8590c; }
+@keyframes flick { 50% { transform: scale(1.12) rotate(-4deg); } }
+.cb-flame { font-style: normal; line-height: 1; animation: flick 1s ease-in-out infinite; }
