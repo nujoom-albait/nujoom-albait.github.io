@@ -37,5 +37,34 @@ service cloud.firestore {
         allow read, write: if isMember(fid);
       }
     }
+
+    // الدوري بين العوائل: رمز الدعوة يدل على الدوري، وكل عائلة تكتب نسبها فقط
+    match /leagueCodes/{code} {
+      allow get: if request.auth != null;
+      allow create: if isMember(request.resource.data.fid)
+        && get(/databases/$(db)/documents/leagues/$(request.resource.data.lid)).data.code == code;
+    }
+    match /leagues/{lid} {
+      // المعرف عشوائي وما ينسرد: اللي يعرفه بس يقرأه (أسماء أولى ونسب فقط)
+      allow get: if request.auth != null;
+      allow create: if isMember(request.resource.data.createdBy)
+        && request.resource.data.members == [request.resource.data.createdBy]
+        && request.resource.data.code is string;
+      allow update: if isMember(request.resource.data.by)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'by', 'lastCode'])
+        && (
+          // انضمام برمز الدعوة
+          (request.resource.data.members.toSet() == resource.data.members.toSet().union([request.resource.data.by].toSet())
+            && get(/databases/$(db)/documents/leagueCodes/$(request.resource.data.lastCode)).data.lid == lid)
+          // خروج
+          || request.resource.data.members.toSet() == resource.data.members.toSet().difference([request.resource.data.by].toSet())
+        );
+      allow delete: if false;
+      match /scores/{fid} {
+        allow read: if request.auth != null;
+        allow create, update: if isMember(fid) && fid in get(/databases/$(db)/documents/leagues/$(lid)).data.members;
+        allow delete: if isMember(fid);
+      }
+    }
   }
 }

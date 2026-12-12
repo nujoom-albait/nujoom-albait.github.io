@@ -29,7 +29,7 @@ const DEFAULT_LEVELS = [
   { min: 0, label: 'يلا نبدأ الأسبوع بقوة', icon: '🌱' },
 ];
 
-const state = { config: null, configKnown: false, entries: [], projects: [], loaded: {}, online: navigator.onLine };
+const state = { config: null, configKnown: false, entries: [], projects: [], loaded: {}, online: navigator.onLine, leagues: {} };
 const ui = { kidTab: 'log', kidCat: null, kidItem: null, kidStars: 0, parentTab: 'approve', adjust: {}, add: { kids: [], cat: null, pts: 3, note: '' }, histKid: 'all', confirmDel: null, goalsMember: null, openProject: null };
 let store = null;
 let view = null;
@@ -128,6 +128,13 @@ function localStore() {
     async add(c, d) { const l = read(key(c), []); l.push({ ...d, id: uid('x') }); write(key(c), l); emit(); },
     async update(c, id, p) { write(key(c), read(key(c), []).map(x => (x.id === id ? { ...x, ...p } : x))); emit(); },
     async remove(c, id) { write(key(c), read(key(c), []).filter(x => x.id !== id)); emit(); },
+    // الدوري بين العوائل (في وضع التجربة كله على هالجهاز)
+    async createLeague(name, title) { const L = read('nj_demo_leagues', {}); const lid = uid('L'); const code = newCode(); L[lid] = { name, code, members: ['demo'], createdBy: 'demo', scores: {} }; write('nj_demo_leagues', L); return { lid, code }; },
+    async peekLeague(code) { const L = read('nj_demo_leagues', {}); const lid = Object.keys(L).find(k => L[k].code === code); if (!lid) throw new Error('notfound'); const f = L[lid].scores[L[lid].createdBy]; return { lid, name: L[lid].name, from: f?.title || '' }; },
+    async joinLeague(code) { const L = read('nj_demo_leagues', {}); const lid = Object.keys(L).find(k => L[k].code === code); if (!lid) throw new Error('notfound'); if (!L[lid].members.includes('demo')) L[lid].members.push('demo'); write('nj_demo_leagues', L); return { lid, name: L[lid].name }; },
+    async leaveLeague(lid) { const L = read('nj_demo_leagues', {}); if (L[lid]) { L[lid].members = L[lid].members.filter(x => x !== 'demo'); delete L[lid].scores.demo; write('nj_demo_leagues', L); } },
+    async publishScore(lid, data) { const L = read('nj_demo_leagues', {}); if (L[lid]?.members.includes('demo')) { L[lid].scores.demo = data; write('nj_demo_leagues', L); } },
+    watchLeague(lid, cb) { const go = () => { const x = read('nj_demo_leagues', {})[lid]; cb(x ? { name: x.name, members: x.members, scores: Object.fromEntries(Object.entries(x.scores).filter(([k]) => x.members.includes(k))) } : null); }; setTimeout(go, 0); const t = setInterval(go, 3000); return () => clearInterval(t); },
   };
 }
 
@@ -201,6 +208,44 @@ async function firebaseStore(cfg) {
     async add(c, d) { bg(F.setDoc(F.doc(col(c)), d)); },
     async update(c, id, p) { bg(F.updateDoc(F.doc(col(c), id), p)); },
     async remove(c, id) { bg(F.deleteDoc(F.doc(col(c), id))); },
+    // الدوري بين العوائل: leagues/{lid} فيه العوائل المشتركة، وكل عائلة تنشر نسبها فقط في scores/{fid}
+    async createLeague(name) {
+      for (let tries = 0; tries < 5; tries++) {
+        const code = newCode();
+        if ((await F.getDoc(F.doc(db, 'leagueCodes', code))).exists()) continue;
+        const ref = F.doc(F.collection(db, 'leagues'));
+        await F.setDoc(ref, { name, code, members: [fid()], createdBy: fid(), by: fid(), lastCode: code, createdAt: Date.now() });
+        await F.setDoc(F.doc(db, 'leagueCodes', code), { lid: ref.id, fid: fid() });
+        return { lid: ref.id, code };
+      }
+      throw new Error('code');
+    },
+    async peekLeague(code) {
+      const s = await F.getDoc(F.doc(db, 'leagueCodes', code)); if (!s.exists()) throw new Error('notfound');
+      const { lid } = s.data(); const l = (await F.getDoc(F.doc(db, 'leagues', lid))).data();
+      const from = (await F.getDoc(F.doc(db, 'leagues', lid, 'scores', l.createdBy)).catch(() => null))?.data()?.title || '';
+      return { lid, name: l.name, from };
+    },
+    async joinLeague(code) {
+      const s = await F.getDoc(F.doc(db, 'leagueCodes', code)); if (!s.exists()) throw new Error('notfound');
+      const { lid } = s.data(); const ref = F.doc(db, 'leagues', lid); const l = (await F.getDoc(ref)).data();
+      if (!l.members.includes(fid())) await F.updateDoc(ref, { members: [...l.members, fid()], by: fid(), lastCode: code });
+      return { lid, name: l.name };
+    },
+    async leaveLeague(lid) {
+      const ref = F.doc(db, 'leagues', lid);
+      await F.deleteDoc(F.doc(db, 'leagues', lid, 'scores', fid())).catch(() => {});
+      const l = (await F.getDoc(ref)).data();
+      if (l?.members.includes(fid())) await F.updateDoc(ref, { members: l.members.filter(x => x !== fid()), by: fid() });
+    },
+    async publishScore(lid, data) { await F.setDoc(F.doc(db, 'leagues', lid, 'scores', fid()), data); },
+    watchLeague(lid, cb) {
+      let meta = null, scores = {};
+      const emit = () => cb(meta ? { ...meta, scores: Object.fromEntries(Object.entries(scores).filter(([k]) => meta.members.includes(k))) } : null);
+      const u1 = F.onSnapshot(F.doc(db, 'leagues', lid), s => { meta = s.exists() ? s.data() : null; emit(); }, e => console.warn(e));
+      const u2 = F.onSnapshot(F.collection(db, 'leagues', lid, 'scores'), s => { scores = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); emit(); }, e => console.warn(e));
+      return () => { u1(); u2(); };
+    },
   };
 }
 
@@ -214,6 +259,8 @@ async function start() {
   window.addEventListener('hashchange', () => render(true));
   // رابط الدعوة: ?join=CODE
   const j = new URLSearchParams(location.search).get('join');
+  const lq = new URLSearchParams(location.search).get('league');
+  if (lq) { ui.leagueCode = lq.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); ui.parentTab = 'league'; if (!j) history.replaceState(null, '', location.pathname + location.hash); }
   if (j) { ui.joinCode = j.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); history.replaceState(null, '', location.pathname + location.hash); }
 
   // نعرض آخر نسخة محفوظة على طول (عشان الشاشة تفتح بسرعة حتى بدون نت)
@@ -261,6 +308,7 @@ function session() { try { return JSON.parse(localStorage.getItem(LS.session)); 
 function setSession(s) { if (s) localStorage.setItem(LS.session, JSON.stringify(s)); else localStorage.removeItem(LS.session); }
 
 function render(force = false) {
+  syncLeagues();
   const route = location.hash.replace('#', '');
   let name;
   if (!state.configKnown) name = 'loading';
@@ -747,6 +795,141 @@ function rewardsTab(el) {
   return { update() { safeUpdate(el, draw); } };
 }
 
+// ---------- الدوري بين العوائل ----------
+// ولي أمر يسوي دوري ويرسل الرمز، وولي أمر العائلة الثانية يقبل. تنتشر النسب والأوسمة بس (بدون بنود أو تفاصيل أو صور)
+const LG = { small: 'الصغار', mid: 'الوسط', big: 'الكبار' };
+const LG_ICON = { small: '🧸', mid: '⚽', big: '🎓' };
+const leagueGroup = k => k.leagueGroup || (!k.age ? 'mid' : k.age < 8 ? 'small' : k.age < 13 ? 'mid' : 'big');
+const myLeagues = () => (state.config?.leagues || []);
+const leagueKids = () => kids().filter(k => k.league !== false);
+const weekGoal = () => settings().weeklyTarget * (P() === 'day' ? 6 : 1);
+function leagueSummary() {
+  return {
+    title: state.config.title || ('بيت ' + (parents()[0]?.name || '')), weekKey: periodStart('week'),
+    kids: leagueKids().map(k => { const o = badgeStats(k.id).overall; return { id: k.id, name: k.name, avatar: k.avatar || '⭐', color: k.color, age: k.age || null, group: leagueGroup(k), pct: clamp(Math.round(totals(k.id, 'week').pts / Math.max(1, weekGoal()) * 100), 0, 100), streak: o.liveStreak || 0, tier: o.tier?.icon || '' }; }),
+  };
+}
+const leagueWatch = {}; const leaguePub = {};
+let leaguePubTimer = null;
+function syncLeagues() {
+  if (!store?.watchLeague || !state.config) return;
+  const want = new Set(myLeagues().map(l => l.lid));
+  Object.keys(leagueWatch).forEach(lid => { if (!want.has(lid)) { leagueWatch[lid](); delete leagueWatch[lid]; delete state.leagues[lid]; } });
+  want.forEach(lid => { if (!leagueWatch[lid]) leagueWatch[lid] = store.watchLeague(lid, d => { const old = JSON.stringify(state.leagues[lid] || null); state.leagues[lid] = d; if (JSON.stringify(d) !== old) render(); }); });
+  if (state.loaded.entries && want.size && !leaguePubTimer) leaguePubTimer = setTimeout(publishLeagues, 1500);
+}
+function publishLeagues() {
+  leaguePubTimer = null;
+  if (!state.config || !state.loaded.entries) return;
+  const sum = leagueSummary(); const j = JSON.stringify(sum);
+  myLeagues().forEach(l => {
+    const last = leaguePub[l.lid];
+    if (last && last.j === j && Date.now() - last.at < 6 * 3600e3) return;
+    leaguePub[l.lid] = { j, at: Date.now() };
+    store.publishScore(l.lid, { ...sum, at: Date.now() }).catch(e => { console.warn(e); delete leaguePub[l.lid]; });
+  });
+}
+// لوحة الدوري: العوائل المشتركة، وعائلتنا من بياناتنا الحية
+function leagueBoard(lid) {
+  const L = state.leagues[lid]; if (!L) return null;
+  const mine = store.familyId(); const fams = [];
+  for (const f of L.members || []) {
+    const sc = f === mine ? leagueSummary() : L.scores?.[f]; if (!sc) continue;
+    const fresh = Date.now() - (sc.weekKey || 0) < 7 * 864e5;
+    const ks = (sc.kids || []).map(k => ({ ...k, pct: fresh ? k.pct : 0, fid: f, fam: sc.title, mine: f === mine }));
+    fams.push({ fid: f, title: sc.title, mine: f === mine, kids: ks, avg: ks.length ? Math.round(ks.reduce((a, k) => a + k.pct, 0) / ks.length) : 0 });
+  }
+  const groups = {};
+  fams.forEach(f => f.kids.forEach(k => (groups[k.group] = groups[k.group] || []).push(k)));
+  Object.values(groups).forEach(g => g.sort((a, b) => b.pct - a.pct));
+  return { name: L.name, fams: fams.sort((a, b) => b.avg - a.avg), groups };
+}
+const MEDAL = ['🥇', '🥈', '🥉'];
+function leagueRows(list, meId) {
+  return list.map((k, i) => `<div class="lg-row ${k.mine ? 'mine' : ''} ${k.mine && k.id === meId ? 'me' : ''}">
+    <span class="lg-medal">${k.pct > 0 && i < 3 ? MEDAL[i] : ''}</span><span class="lg-av">${esc(k.avatar)}</span>
+    <span class="lg-name"><b>${esc(k.name)}</b><small>${esc(k.fam)}</small></span>
+    <span class="bdg-bar lg-bar"><span style="width:${k.pct}%;background:${esc(k.color || '#ffb648')}"></span><em>${k.pct}%</em></span>
+    <span class="lg-ic">${k.tier || ''}${k.streak ? `🔥${k.streak}` : ''}</span></div>`).join('');
+}
+function leagueCard(k) {
+  if (k.league === false) return '';
+  const out = myLeagues().map(l => {
+    const b = leagueBoard(l.lid); if (!b || b.fams.length < 2) return '';
+    const g = leagueGroup(k); const list = b.groups[g] || []; const i = list.findIndex(x => x.mine && x.id === k.id);
+    const above = i > 0 ? list[i - 1] : null;
+    const msg = i === 0 && list[0].pct > 0 ? '👑 أنت متصدر فئتك! حافظ عليها' : above ? `💪 باقي ${Math.max(1, above.pct - list[i].pct)}٪ وتلحق ${above.name}` : '🚀 يلا! كل إنجاز يرفع نسبتك';
+    return `<div class="card league"><h3 style="margin-top:0">🤝 ${esc(b.name)}</h3>
+      <div class="lg-fams">${b.fams.map(f => `<div class="${f.mine ? 'mine' : ''}"><b>${esc(f.title)}</b><span class="bdg-bar"><span style="width:${f.avg}%"></span><em>${f.avg}%</em></span></div>`).join('')}</div>
+      <div class="lg-gtitle">${LG_ICON[g]} فئة ${LG[g]}</div>${leagueRows(list, k.id)}
+      <div class="lg-msg">${msg}</div></div>`;
+  }).join('');
+  return out;
+}
+
+function leagueTab(el, me) {
+  ui.lg = ui.lg || { name: 'دوري العائلة', code: ui.leagueCode || '', peek: null, armed: null };
+  const s = ui.lg;
+  const draw = () => {
+    const ls = myLeagues();
+    el.innerHTML = `
+      ${s.peek ? `<div class="card lg-invite"><div class="lg-big">🤝</div><h3>${s.peek.from ? `${esc(s.peek.from)} يدعونكم` : 'دعوة'} لـ«${esc(s.peek.name)}»</h3>
+        <p class="small muted">أولادكم بيتنافسون معهم حسب العمر. اللي يطلع لهم: الاسم الأول والعمر والنسبة والأوسمة بس.</p>
+        <div class="row"><button class="btn green grow" id="lgAccept">✅ قبول</button><button class="btn ghost" id="lgNo">لا، شكرًا</button></div></div>` : ''}
+      <div class="card"><h3 style="margin-top:0">🤝 التنافس مع العوائل</h3>
+        <p class="small muted" style="margin-top:0">نافسوا بيت عمّو أو خالة بالنسب (عشان يكون عادل حتى لو البنود تختلف). كل فئة عمرية مع بعض. أي عائلة تقدر تطلع متى ما بغت.</p>
+        ${ls.length ? ls.map(l => { const b = leagueBoard(l.lid); return `<div class="lg-item"><div class="row"><b class="grow">🏆 ${esc(l.name)}</b>${l.code ? `<span class="code-chip">${esc(l.code)}</span>` : ''}</div>
+          <div class="small muted">${b ? b.fams.map(f => esc(f.title)).join(' · ') : '...'}${b && b.fams.length < 2 ? ' · بانتظار عائلة تقبل الدعوة ⏳' : ''}</div>
+          <div class="row" style="margin-top:6px">${l.code ? `<button class="btn blue sm" data-lgshare="${esc(l.lid)}">📤 أرسل الدعوة</button>` : ''}<button class="btn ghost sm" data-lgleave="${esc(l.lid)}">${s.armed === l.lid ? 'متأكد؟ اضغط مرة ثانية' : 'الخروج من الدوري'}</button></div></div>`; }).join('') : '<p class="small muted">ما دخلتوا أي دوري للحين.</p>'}</div>
+      <div class="card"><h3 style="margin-top:0">➕ سوّ دوري وادعُ عائلة</h3>
+        <div class="row"><input class="t grow" id="lgName" value="${esc(s.name)}"><button class="btn green sm" id="lgCreate">إنشاء</button></div>
+        <h3>📩 عندي رمز دعوة</h3>
+        <div class="row"><input class="t grow" id="lgCode" value="${esc(s.code)}" placeholder="الرمز" style="direction:ltr;text-align:center;letter-spacing:3px" maxlength="6"><button class="btn blue sm" id="lgPeek">عرض الدعوة</button></div></div>
+      <div class="card"><h3 style="margin-top:0">👦 مين يشارك وفي أي فئة</h3>
+        <p class="small muted" style="margin-top:0">الفئة تنحسب من العمر (أقل من ٨ صغار، ٨-١٢ وسط، ١٣ وفوق كبار). تقدر تغيرها.</p>
+        ${kids().map(k => `<div class="lg-kid"><b>${esc(k.avatar)} ${esc(k.name)}</b>
+          <div class="kidpick small"><button class="${k.league === false ? '' : 'on'}" data-lgon="${esc(k.id)}">${k.league === false ? 'ما يشارك' : 'يشارك ✓'}</button>
+          ${Object.keys(LG).map(g => `<button class="${leagueGroup(k) === g ? 'on' : ''}" data-lgg="${esc(k.id)}|${g}">${LG_ICON[g]} ${LG[g]}</button>`).join('')}</div></div>`).join('')}</div>`;
+    const err = e => toast(e.message === 'notfound' ? 'الرمز غلط أو انتهى' : 'ما قدرنا، تأكد من النت');
+    $('#lgName', el).oninput = e => (s.name = e.target.value);
+    $('#lgCode', el).oninput = e => (s.code = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+    $('#lgCreate', el).onclick = async () => {
+      const name = s.name.trim() || 'دوري العائلة';
+      try { const r = await store.createLeague(name); await saveFresh(c => { c.leagues = [...(c.leagues || []), { lid: r.lid, name, code: r.code }]; }); toast('🏆 جاهز! أرسل الدعوة'); draw(); shareLeague(r.code, name); } catch (e) { err(e); }
+    };
+    $('#lgPeek', el).onclick = async () => {
+      if (s.code.length !== 6) return toast('الرمز ٦ حروف');
+      if (myLeagues().some(l => l.code === s.code)) return toast('أنتم في هالدوري أصلًا');
+      try { s.peek = { ...(await store.peekLeague(s.code)), code: s.code }; draw(); } catch (e) { err(e); }
+    };
+    if ($('#lgAccept', el)) {
+      $('#lgAccept', el).onclick = async () => {
+        try { const r = await store.joinLeague(s.peek.code); await saveFresh(c => { c.leagues = [...(c.leagues || []).filter(x => x.lid !== r.lid), { lid: r.lid, name: r.name, code: s.peek.code }]; }); s.peek = null; s.code = ''; ui.leagueCode = null; toast('🎉 دخلتوا الدوري!'); draw(); } catch (e) { err(e); }
+      };
+      $('#lgNo', el).onclick = () => { s.peek = null; s.code = ''; ui.leagueCode = null; draw(); };
+    }
+    $$('[data-lgshare]', el).forEach(b => b.onclick = () => { const l = myLeagues().find(x => x.lid === b.dataset.lgshare); shareLeague(l.code, l.name); });
+    $$('[data-lgleave]', el).forEach(b => b.onclick = async () => {
+      const lid = b.dataset.lgleave; if (s.armed !== lid) { s.armed = lid; return draw(); }
+      s.armed = null; try { await store.leaveLeague(lid); } catch (e) { console.warn(e); }
+      saveFresh(c => { c.leagues = (c.leagues || []).filter(x => x.lid !== lid); }).then(draw); toast('طلعتوا من الدوري');
+    });
+    const setKid = (id, patch) => saveFresh(c => { const m = c.members.find(x => x.id === id); Object.assign(m, patch); }).then(draw);
+    $$('[data-lgon]', el).forEach(b => b.onclick = () => { const k = member(b.dataset.lgon); setKid(k.id, { league: k.league === false }); });
+    $$('[data-lgg]', el).forEach(b => b.onclick = () => { const [id, g] = b.dataset.lgg.split('|'); setKid(id, { leagueGroup: g }); });
+    if (ui.leagueCode && !s.peek && s.code.length === 6 && !s.autoPeeked) { s.autoPeeked = true; $('#lgPeek', el).click(); }
+  };
+  draw();
+  return { update() { safeUpdate(el, draw); } };
+}
+const leagueLink = code => `${location.origin}${location.pathname}?league=${encodeURIComponent(code)}`;
+async function shareLeague(code, name) {
+  const url = leagueLink(code);
+  const text = `ندعوكم لـ«${name}» في نجوم البيت 🏆 خلونا نتنافس بالإنجازات! افتحوا الرابط من جوال ولي الأمر، أو اكتبوا الرمز ${code} في تبويب «الدوري».`;
+  if (navigator.share) { try { await navigator.share({ title: 'نجوم البيت', text, url }); return; } catch {} }
+  navigator.clipboard?.writeText(`${text}\n${url}`).then(() => toast('انسخت الدعوة ✅'), () => toast(url, 6000));
+}
+
 // ---------- لوحة الأبناء ----------
 // النقاط: كل بند له نقاط. "بادرت بنفسي" = كاملة، "بعد التذكير" = جزء منها (من الإعدادات)
 const basePts = it => Number(it?.pts) || settings().defaultPts || 10;
@@ -771,6 +954,7 @@ function kidView() {
       <button class="proud-btn" id="proudBtn"><span>🌟</span><b>سويت شيء أفتخر فيه!</b><small>اكتبه بكلامك، وبابا وماما يقيمونه</small></button>
       <div class="card" id="formCard"></div>
       <div id="badges"></div>
+      <div id="league"></div>
       <div id="rewards"></div>
       <div id="wall"></div>
       <div class="card"><h3 style="margin-top:0">آخر إنجازاتي</h3><div id="list"></div></div>
@@ -855,6 +1039,7 @@ function kidView() {
       if (!first && fresh.length) celebratePhone(fresh[0]);
     }
     $('#badges').innerHTML = badgesCard(k);
+    $('#league').innerHTML = leagueCard(k);
     safeUpdate($('#rewards'), () => { const open = $('#wishForm') && !$('#wishForm').hidden; $('#rewards').innerHTML = rewardsCard(k); $('#wishBtn').onclick = () => { const w = $('#wishForm'); w.hidden = !w.hidden; if (!w.hidden) wishForm(w, k); }; if (open) { $('#wishForm').hidden = false; wishForm($('#wishForm'), k); } });
     const nb = session().asParent ? [] : newBadges(k.id, 'phone');
     if (nb.length) { const l = badgeLabel(nb[0]); const box = $('#celebrate'); box.innerHTML = `<div class="msg gold"><div class="e">${l.icon}</div><div class="t">${esc(l.title)}!</div><div class="s">${esc(l.text)}</div></div>`; box.hidden = false; box.style.pointerEvents = 'auto'; confetti(50); const close = () => { box.hidden = true; box.style.pointerEvents = ''; }; box.onclick = close; setTimeout(close, 7000); }
@@ -944,6 +1129,7 @@ function parentView() {
     { id: 'add', ic: '⭐', label: 'إضافة' },
     { id: 'goals', ic: '🎯', label: 'الأهداف' },
     { id: 'rewards', ic: '🎁', label: 'المكافآت' },
+    { id: 'league', ic: '🤝', label: 'الدوري' },
     { id: 'history', ic: '📜', label: 'السجل' },
     { id: 'settings', ic: '⚙️', label: 'الإعدادات' },
   ];
@@ -955,7 +1141,7 @@ function parentView() {
   let tabView = null;
   const mountTab = () => {
     drawTabs();
-    tabView = { approve: approveTab, add: addTab, goals: goalsTab, rewards: rewardsTab, history: historyTab, settings: settingsTab }[ui.parentTab]($('#tab'), me);
+    tabView = { approve: approveTab, add: addTab, goals: goalsTab, rewards: rewardsTab, league: leagueTab, history: historyTab, settings: settingsTab }[ui.parentTab]($('#tab'), me);
     window.scrollTo(0, 0);
   };
   mountTab();
@@ -1234,7 +1420,7 @@ function settingsTab(el) {
       if (d.members.some(m => m.role === 'parent' && !/^\d{4}$/.test(m.pin))) return toast('رمز الوالدين لازم ٤ أرقام');
       if (d.members.some(m => m.pin && !/^\d{4}$/.test(m.pin))) return toast('الرمز ٤ أرقام (أو فاضي للأبناء)');
       if (!d.categories.length) return toast('لازم مجال واحد على الأقل');
-      ['wishes', 'rewardPlan', 'rewards'].forEach(k => { if (state.config[k] !== undefined) d[k] = state.config[k]; });
+      ['wishes', 'rewardPlan', 'rewards', 'leagues'].forEach(k => { if (state.config[k] !== undefined) d[k] = state.config[k]; });
       store.saveConfig(JSON.parse(JSON.stringify(d))).catch(fail);
       toast('انحفظت الإعدادات ✅');
       draw();
@@ -1313,9 +1499,10 @@ function displayView() {
 
   // المشاهد تتبدل: السباق (الأساسي)، المجالات، المشاريع، وأول يوم في الأسبوع: بطل الأسبوع الماضي
   const fixed = location.hash.split('/')[1];
-  const SCENES = { main: { label: P() === 'day' ? '🏆 أبطال اليوم' : '🏆 أبطال الأسبوع', ms: 45000 }, projects: { label: '🎯 مشاريعنا لهالسنة', ms: 15000 }, champ: { label: '🏆 بطل الأسبوع الماضي', ms: 12000 } };
+  const SCENES = { main: { label: P() === 'day' ? '🏆 أبطال اليوم' : '🏆 أبطال الأسبوع', ms: 45000 }, projects: { label: '🎯 مشاريعنا لهالسنة', ms: 15000 }, champ: { label: '🏆 بطل الأسبوع الماضي', ms: 12000 }, league: { label: '🤝 دوري العوائل', ms: 25000 } };
   const sceneList = () => {
     const l = ['main', 'projects'];
+    if (myLeagues().some(x => (leagueBoard(x.lid)?.fams.length || 0) > 1)) l.push('league');
     const firstDay = Date.now() - periodStart('week') < 86400000;
     if (firstDay && lastWeekChampion()) l.unshift('champ');
     return l;
@@ -1385,6 +1572,15 @@ function displayView() {
           ${ws ? `<div class="dp-week">📌 هالأسبوع: ${esc(ws.title)}</div>` : ''}</div>`; }).join('') : '<div class="muted small" style="text-align:center;padding:2vh 0">🌱 مشاريع جاية قريب</div>'}
       </div>`; }).join('')}</div>`;
   };
+  const drawLeague = () => {
+    const l = myLeagues().find(x => (leagueBoard(x.lid)?.fams.length || 0) > 1); if (!l) return drawMain();
+    const b = leagueBoard(l.lid); const gs = Object.keys(LG).filter(g => b.groups[g]?.length);
+    return `<div class="dl-wrap"><div class="dl-fams">${b.fams.map((f, i) => `<div class="dl-fam ${f.mine ? 'mine' : ''}"><div class="dl-ft">${i === 0 && f.avg > 0 ? '👑 ' : ''}${esc(f.title)}</div><div class="dl-fbar"><span style="width:${f.avg}%"></span></div><b>${f.avg}%</b></div>`).join('')}</div>
+      <div class="dl-groups" style="grid-template-columns:repeat(${gs.length}, minmax(0,1fr))">${gs.map(g => `<div class="dl-group"><h3>${LG_ICON[g]} ${LG[g]}</h3>${b.groups[g].map((k, i) => { const own = k.mine && member(k.id); return `<div class="dl-kid ${k.mine ? 'mine' : ''}">
+        <span class="dl-medal">${k.pct > 0 && i < 3 ? MEDAL[i] : ''}</span>${own ? faceHtml(own, 0, 'dl-av') : `<span class="dl-av emo">${esc(k.avatar)}</span>`}
+        <span class="dl-name"><b>${esc(k.name)}</b><small>${esc(k.fam)}</small></span>
+        <span class="dl-bar"><span style="width:${k.pct}%;background:${esc(k.color || '#ffb648')}"></span></span><b class="dl-pct">${k.pct}%</b>${k.streak ? `<span class="flame">🔥${k.streak}</span>` : ''}</div>`; }).join('')}</div>`).join('')}</div></div>`;
+  };
   const drawChamp = () => {
     const c = lastWeekChampion(); if (!c) return drawMain();
     return `<div class="champ"><div class="champ-face"><div class="decor big">${decorHtml(DECOR_TIERS[4].items)}</div>${faceHtml(c.k, 4, 'kav')}</div>
@@ -1393,7 +1589,7 @@ function displayView() {
   const drawScene = () => {
     $('#stitle').textContent = SCENES[scene].label;
     $('#stage').className = 'd-stage scene-' + scene;
-    $('#stage').innerHTML = { main: drawMain, projects: drawProjects, champ: drawChamp }[scene]();
+    $('#stage').innerHTML = { main: drawMain, projects: drawProjects, champ: drawChamp, league: drawLeague }[scene]();
   };
   const drawFoot = () => {
     const recent = sortedEntries().filter(e => e.status === 'approved' && member(e.kidId) && e.score > 0).slice(0, 12);

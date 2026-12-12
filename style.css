@@ -418,3 +418,46 @@ body.display-mode { background: linear-gradient(180deg, #7fd3ff 0%, #b8ecff 50%,
 .rw-wish { border-bottom: 1px solid var(--line); padding: 8px 0; }
 .rw-wishes em { font-style: normal; font-size: 13px; color: #8a7350; }
 .t.icon { width: 52px; text-align: center; }
+
+/* الدوري بين العوائل */
+.lg-fams { display: grid; gap: 6px; margin-bottom: 10px; }
+.lg-fams div { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 8px; font-size: 14px; }
+.lg-fams div.mine b { color: var(--accent-dark); }
+.lg-gtitle { font-weight: 800; margin: 6px 0; }
+.lg-row { display: grid; grid-template-columns: 24px 30px 92px 1fr auto; align-items: center; gap: 6px; padding: 6px 4px; border-radius: 12px; }
+.lg-row.me { background: #fff3d6; }
+.lg-av { font-size: 22px; text-align: center; }
+.lg-name { display: flex; flex-direction: column; line-height: 1.15; overflow: hidden; }
+.lg-name small { color: #a08a6a; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-ic { font-size: 13px; white-space: nowrap; }
+.lg-msg { margin-top: 8px; text-align: center; font-weight: 800; color: var(--accent-dark); }
+.lg-item { border: 2px solid var(--line); border-radius: 14px; padding: 10px; margin-bottom: 8px; }
+.code-chip { direction: ltr; font-weight: 800; letter-spacing: 2px; background: #f6ecdc; border-radius: 10px; padding: 2px 10px; }
+.lg-invite { text-align: center; border: 3px solid var(--pos); }
+.lg-big { font-size: 48px; }
+.lg-kid { border-bottom: 1px solid var(--line); padding: 8px 0; }
+.lg-kid .kidpick { margin-top: 6px; }
+.lg-kid .kidpick button { padding: 2px 10px; font-size: 13px; }
+.tabs button { min-width: 0; }
+/* الشاشة */
+.dl-wrap { height: 100%; display: flex; flex-direction: column; gap: 2.5vh; padding: 1vh 2vw; }
+.dl-fams { display: flex; gap: 2vw; justify-content: center; }
+.dl-fam { flex: 1; max-width: 32vw; background: rgba(255,255,255,.1); border-radius: 2vh; padding: 1.4vh 1.4vw; text-align: center; }
+.dl-fam.mine { box-shadow: 0 0 0 .4vh #ffd25a inset; }
+.dl-ft { font-size: 3vh; font-weight: 800; }
+.dl-fbar { height: 2.2vh; background: rgba(255,255,255,.15); border-radius: 99px; overflow: hidden; margin: 1vh 0; }
+.dl-fbar span { display: block; height: 100%; background: linear-gradient(90deg, #ffc24b, #ff9f43); border-radius: 99px; }
+.dl-fam b { font-size: 3.4vh; }
+.dl-groups { flex: 1; display: grid; gap: 2vw; }
+.dl-group { background: rgba(255,255,255,.07); border-radius: 2vh; padding: 1.5vh 1.2vw; overflow: hidden; }
+.dl-group h3 { margin: 0 0 1.2vh; font-size: 3.2vh; text-align: center; }
+.dl-kid { display: grid; grid-template-columns: 3.5vh 6vh 1fr; grid-template-rows: auto auto; column-gap: .8vw; align-items: center; padding: .8vh .4vw; border-radius: 1.4vh; margin-bottom: .6vh; }
+.dl-kid.mine { background: rgba(255,210,90,.14); }
+.dl-medal { grid-row: span 2; font-size: 3.2vh; }
+.dl-av { grid-row: span 2; width: 6vh; height: 6vh; border-radius: 50%; background-size: cover; background-position: center; display: grid; place-items: center; font-size: 4vh; }
+.dl-av.emo { background: rgba(255,255,255,.15); }
+.dl-name { display: flex; gap: .6vw; align-items: baseline; font-size: 2.6vh; }
+.dl-name small { opacity: .7; font-size: 1.8vh; }
+.dl-bar { height: 1.8vh; background: rgba(255,255,255,.15); border-radius: 99px; overflow: hidden; display: inline-block; width: 70%; vertical-align: middle; }
+.dl-bar span { display: block; height: 100%; border-radius: 99px; }
+.dl-pct { font-size: 2.4vh; margin: 0 .5vw; }
