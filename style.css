@@ -529,3 +529,25 @@ body.display-mode #app { width: 100vw; height: 100vh; container-type: size; over
   body.display-mode #app, body.display-mode .celebrate { position: fixed; top: 0; left: 100vw; right: auto; bottom: auto; width: 100vh; height: 100vw; transform-origin: top left; transform: rotate(90deg); }
   body.display-mode { overflow: hidden; }
 }
+
+/* صفحة التعريف */
+.about-link { color: inherit; font-weight: 700; text-decoration: underline; margin-inline-start: 8px; }
+.intro { max-width: 720px; }
+.intro-tag { font-size: 20px; font-weight: 800; color: #7b5cff; margin: 6px 0; }
+.intro-h { font-size: 22px; margin: 26px 0 12px; text-align: center; }
+.intro-steps { display: grid; gap: 10px; }
+.intro-step { display: flex; align-items: flex-start; gap: 12px; position: relative; margin: 0; }
+.intro-step p { margin: 4px 0 0; }
+.intro-num { position: absolute; top: 8px; left: 10px; font-weight: 900; color: #7b5cff55; font-size: 26px; }
+.intro-ic { font-size: 36px; line-height: 1; flex-shrink: 0; }
+.intro-vals { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+@media (min-width: 640px) { .intro-vals { grid-template-columns: repeat(3, 1fr); } }
+.intro-quick { max-width: 320px; margin: 4px auto 0; display: block; }
+.intro-val { background: #fff; border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 2px 8px #0001; }
+.intro-val span { font-size: 26px; }
+.intro-val small { color: #667; }
+.founder { margin-top: 26px; background: linear-gradient(160deg, #fffaf0, #fff); border: 2px solid #f5d77a; line-height: 1.9; }
+.founder-h { font-weight: 900; font-size: 19px; margin-bottom: 6px; }
+.founder p { margin: 0 0 10px; }
+.founder-sign { font-weight: 900; text-align: left; font-size: 18px; }
+.intro-cta { margin-top: 22px; }

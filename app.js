@@ -718,7 +718,9 @@ async function start() {
 
   try {
     const qs = new URLSearchParams(location.search);
-    if (window.SHOWCASE_AUTO && !qs.get('join') && !qs.get('league') && !lq && !j && !localStorage.getItem('nj_family') && !localStorage.getItem('nj_demo_config') && !localStorage.getItem('nj_showcase_done')) startShowcase(window.SHOWCASE_PRESET || SHOWCASE_GENERIC);
+    if (window.SHOWCASE_AUTO && !qs.get('join') && !qs.get('league') && !lq && !j && !localStorage.getItem('nj_family') && !localStorage.getItem('nj_demo_config') && !localStorage.getItem('nj_showcase_done')) { startShowcase(window.SHOWCASE_PRESET || SHOWCASE_GENERIC); if (!localStorage.getItem('nj_intro_seen')) history.replaceState(null, '', location.pathname + '#about'); }
+    const after = sessionStorage.getItem('nj_after_intro'); sessionStorage.removeItem('nj_after_intro');
+    if (after === 'new') ui.creating = true; else if (after === 'join') ui.joinOpen = true;
     store = window.FIREBASE_CONFIG && !showcaseActive() ? await firebaseStore(window.FIREBASE_CONFIG) : localStore();
   } catch (err) {
     console.error(err);
@@ -766,7 +768,8 @@ function render(force = false) {
   syncLeagues();
   const route = location.hash.replace('#', '');
   let name;
-  if (!state.configKnown) name = 'loading';
+  if (route === 'about') name = 'about';
+  else if (!state.configKnown) name = 'loading';
   else if (ui.created) name = 'created';
   else if (!state.config) name = ui.creating ? 'setup' : 'welcome';
   else if (route.startsWith('display')) name = 'display';
@@ -777,7 +780,7 @@ function render(force = false) {
   document.body.classList.toggle('display-mode', name === 'display');
   if (!force && view && view.name === name) { view.update?.(); return; }
   view?.destroy?.();
-  view = { loading: loadingView, welcome: welcomeView, setup: setupView, created: createdView, display: displayView, login: loginView, kid: kidView, parent: parentView }[name]();
+  view = { loading: loadingView, welcome: welcomeView, setup: setupView, created: createdView, display: displayView, about: introView, login: loginView, kid: kidView, parent: parentView }[name]();
   view.name = name;
 }
 
@@ -796,7 +799,7 @@ document.addEventListener('click', e => {
 });
 function banners() {
   let h = '';
-  if (showcaseActive()) h += `<div class="show-banner">✨ هذي عائلة نموذجية عشان تشوف كل شيء. لما تجهز: <button id="endShow">🚀 ابدأ عائلتك من الصفر</button></div>`;
+  if (showcaseActive()) h += `<div class="show-banner">✨ هذي عائلة نموذجية عشان تشوف كل شيء. لما تجهز: <button id="endShow">🚀 ابدأ عائلتك من الصفر</button> <a class="about-link" href="#about">ℹ️ عن المنصة</a></div>`;
   else if (store?.mode === 'demo') h += `<div class="demo-banner">🧪 وضع التجربة: البيانات محفوظة على هذا الجهاز فقط لين نربط قاعدة البيانات</div>`;
   if (!state.online) h += `<div class="offline-banner">📡 ما في إنترنت حاليًا. نعرض آخر بيانات، واللي تسجله ينرسل أول ما يرجع النت</div>`;
   return h;
@@ -813,11 +816,89 @@ function loadingView() {
   return {};
 }
 
+
+// ---------- صفحة التعريف (أول زيارة، وتنفتح من "عن المنصة") ----------
+const FOUNDER = {
+  name: 'عبدالله',
+  text: `السلام عليكم ورحمة الله وبركاته،
+
+أنا أخوكم عبدالله، أب مثلكم أدوّر على طريقة تخلّي عيالي يسوّون الشي الصح لأنهم يبونه، مو لأننا نذكّرهم فيه كل شوي.
+
+جرّبت الجداول والورق، وجرّبت التذكير والزعل، ولقيت إن اللي يحرّك الولد صدق هو إنه يشوف تعبه قدامه، ويحس إن أهله فخورين فيه.
+
+عشان كذا سوّينا «نجوم البيت»: كل إنجاز صغير ينحسب، واللي يبادر بنفسه ياخذ أكثر من اللي سوّاها بعد التذكير، وشاشة البيت تحتفل فيهم قدام الكل. ما فيها عقاب ولا فضيحة، واللي ما انسوّى يبقى بين الولد وأهله.
+
+المنصة مجانية بالكامل، ونيتنا فيها خدمة للعوائل وصدقة جارية. جرّبوها مع عيالكم، وعدّلوا فيها على ذوقكم، وإذا شفتوا فيها خير لا تبخلون فيها على أهلكم وربعكم.
+
+الله يصلح لنا ولكم الذرية ويجعلهم قرة عين.`,
+};
+function introView() {
+  const app = $('#app');
+  const hasFamily = !!state.config && !showcaseActive();
+  const steps = [
+    ['👨‍👩‍👧', 'الوالدين يجهزون العائلة', 'في دقيقتين: الأبناء وأعمارهم، والمجالات اللي تهمكم (صلاة، دراسة، بيت، أخلاق…) وكل شيء قابل للتعديل.'],
+    ['📱', 'الأبناء يسجلون من جوالاتهم', 'كل مهمة لها ٣ خيارات: «بادرت بنفسي» ⭐ أو «بعد التذكير» أو «ما سويتها». والصغير يسجل له أبوه أو أمه.'],
+    ['✅', 'الوالدين يعتمدون بضغطة', 'تشوفون اللي سجلوه وتعتمدونه، وتكتبون لهم كلمة فخر على إنجازاتهم الخاصة.'],
+    ['📺', 'شاشة البيت تحتفل فيهم', 'منصة تتويج، أعمدة تصعد بصورهم، رسالة يومية مسموعة، أوسمة ومكافآت حقيقية آخر الأسبوع والشهر والسنة.'],
+  ];
+  const values = [
+    ['🤍', 'بدون عقاب ولا فضح', 'ما في خصم ولا أحد يتفشل قدام إخوانه.'],
+    ['🚀', 'المبادرة أغلى شي', 'في كل مجال بند «مبادرة»، و«شي أفتخر فيه» يكتبه الولد بنفسه.'],
+    ['🎨', 'كل عائلة على ذوقها', 'الأسماء والمجالات والمكافآت والتقويم والمذهب والمدينة كلها لكم.'],
+    ['🏆', 'دوري بين العوائل', 'تقدرون تتنافسون مع بيت الجد والأخوال والأعمام، كل عمر مع أقرانه.'],
+    ['🔒', 'خصوصيتكم محفوظة', 'بيانات كل عائلة ما يشوفها غيرها، والدخول برمز العائلة وبرقم سري لكل ولد.'],
+    ['💚', 'مجانية بالكامل', 'خدمة للعوائل، بدون اشتراكات ولا إعلانات.'],
+  ];
+  app.innerHTML = `${state.online ? '' : banners()}<div class="wrap intro">
+    <div class="hero intro-hero"><div class="logo bounce">⭐</div><h1>نجوم البيت</h1>
+      <p class="intro-tag">بيت يحتفل بإنجازات عياله كل يوم</p>
+      <p class="muted">منصة مجانية تساعد الوالدين يحفّزون عيالهم على الصلاة والدراسة والأخلاق والمساعدة في البيت، بالتشجيع والفرحة مو بالعقاب.</p></div>
+    ${hasFamily ? '' : `<button class="btn block show-choice intro-quick" onclick="document.querySelector('#iTour').click()">👀 خذ جولة سريعة</button>`}
+    <h2 class="intro-h">كيف تشتغل؟</h2>
+    <div class="intro-steps">${steps.map(([i, t, d], n) => `<div class="card intro-step"><div class="intro-num">${n + 1}</div><div class="intro-ic">${i}</div><div><b>${t}</b><p class="small muted">${d}</p></div></div>`).join('')}</div>
+    <h2 class="intro-h">على وش مبنية؟</h2>
+    <div class="intro-vals">${values.map(([i, t, d]) => `<div class="intro-val"><span>${i}</span><b>${t}</b><small>${d}</small></div>`).join('')}</div>
+    <div class="card founder"><div class="founder-h">✉️ رسالة من صاحب الفكرة</div>
+      ${FOUNDER.text.split('\n\n').map(p => `<p>${esc(p)}</p>`).join('')}
+      <p class="founder-sign">أخوكم، ${esc(FOUNDER.name)}</p></div>
+    <div class="intro-cta">
+      ${hasFamily ? `<button class="btn green block big-choice" id="iBack"><span>⭐</span>رجوع لعائلتي</button>` : `
+      <button class="btn block big-choice show-choice" id="iTour"><span>👀</span>خذ جولة في عائلة نموذجية<small>شوف كل شي مليان قبل ما تبدأ</small></button>
+      <button class="btn green block big-choice" id="iNew"><span>✨</span>ابدأ عائلتك الحين<small>لولي الأمر: تجهزها في دقيقتين</small></button>
+      <button class="btn blue block big-choice" id="iJoin"><span>🔑</span>عندي رمز عائلة<small>لجوال الابن أو الأم، أو شاشة البيت</small></button>`}
+    </div>
+    <p class="small muted" style="text-align:center">تشتغل على أي جوال أو كمبيوتر أو شاشة تلفزيون، من المتصفح وبدون تحميل من المتجر.</p>
+  </div>`;
+  const leave = () => { localStorage.setItem('nj_intro_seen', '1'); };
+  const go = after => {
+    leave();
+    if (showcaseActive()) {
+      Object.keys(localStorage).filter(k => /^nj_(demo_(config|entries|projects|leagues|devices)$|badges_|seen_star_|showcase$|session$)/.test(k)).forEach(k => localStorage.removeItem(k));
+      localStorage.setItem('nj_showcase_done', '1');
+      if (after) sessionStorage.setItem('nj_after_intro', after);
+      history.replaceState(null, '', location.pathname); location.reload(); return;
+    }
+    if (after === 'new') ui.creating = true; else if (after === 'join') ui.joinOpen = true;
+    location.hash = '';
+  };
+  $('#iBack') && ($('#iBack').onclick = () => { leave(); location.hash = ''; });
+  $('#iTour') && ($('#iTour').onclick = () => {
+    leave();
+    if (showcaseActive()) { location.hash = ''; return; }
+    localStorage.removeItem('nj_showcase_done'); startShowcase(window.SHOWCASE_PRESET || SHOWCASE_GENERIC);
+    history.replaceState(null, '', location.pathname); location.reload();
+  });
+  $('#iNew') && ($('#iNew').onclick = () => go('new'));
+  $('#iJoin') && ($('#iJoin').onclick = () => go('join'));
+  window.scrollTo(0, 0);
+  return {};
+}
+
 // ---------- الترحيب: عائلة جديدة أو انضمام برمز ----------
 function welcomeView() {
   const app = $('#app');
   const demo = store.mode === 'demo';
-  let joining = !!ui.joinCode, busy = false;
+  let joining = !!ui.joinCode || !!ui.joinOpen, busy = false; ui.joinOpen = false;
   const draw = () => {
     app.innerHTML = `${banners()}<div class="wrap">
       <div class="hero"><div class="logo bounce">⭐</div><h1>نجوم البيت</h1>
@@ -830,7 +911,8 @@ function welcomeView() {
           <button class="btn ghost block" id="back" style="margin-top:10px">رجوع</button></div>`
       : `<button class="btn green block big-choice" id="new"><span>✨</span>أسوي عائلة جديدة<small>لولي الأمر: تجهزها في دقيقتين</small></button>
          <button class="btn block big-choice show-choice" id="showcase"><span>👀</span>شوف عائلة نموذجية<small>جولة في كل المميزات قبل ما تبدأ</small></button>
-         ${demo ? '' : `<button class="btn blue block big-choice" id="have"><span>🔑</span>عندي رمز عائلة<small>لجوال الابن أو الأم، أو شاشة البيت</small></button>`}`}
+         ${demo ? '' : `<button class="btn blue block big-choice" id="have"><span>🔑</span>عندي رمز عائلة<small>لجوال الابن أو الأم، أو شاشة البيت</small></button>`}
+         <p style="text-align:center"><a class="about-link" href="#about">ℹ️ وش هي نجوم البيت؟ وكيف تشتغل</a></p>`}
     </div>`;
     if (joining) {
       const inp = $('#code');
