@@ -131,6 +131,7 @@ function localStore() {
     googleUser: () => null,
     async signInGoogle() { throw new Error('demo'); },
     deviceId: () => 'this',
+    async enablePush() { return null; }, async setPushPrefs() {},
     async touchDevice(info) { const d = read('nj_demo_devices', {}); d.this = { ...(d.this || {}), ...info, lastSeen: Date.now() }; write('nj_demo_devices', d); },
     watchDevices(cb) { const go = () => cb(Object.entries(read('nj_demo_devices', {})).map(([id, x]) => ({ id, ...x }))); setTimeout(go, 0); const t = setInterval(go, 3000); return () => clearInterval(t); },
     async removeDevice(id) { const d = read('nj_demo_devices', {}); delete d[id]; write('nj_demo_devices', d); },
@@ -235,6 +236,18 @@ async function firebaseStore(cfg) {
     async touchDevice(info) { if (!fid() || !auth.currentUser) return; await F.setDoc(F.doc(db, 'families', fid(), 'devices', auth.currentUser.uid), { ...info, lastSeen: Date.now() }, { merge: true }); },
     watchDevices(cb) { return F.onSnapshot(F.collection(db, 'families', fid(), 'devices'), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => console.warn(e)); },
     async removeDevice(id) { await F.deleteDoc(F.doc(db, 'families', fid(), 'devices', id)); },
+    // إشعارات حقيقية حتى لو التطبيق مقفل (Firebase Cloud Messaging)
+    async enablePush(prefs = {}) {
+      if (!fid() || !auth.currentUser) return null;
+      const M = await import(base + 'firebase-messaging.js');
+      if (!(await M.isSupported())) return null;
+      const reg = await navigator.serviceWorker.ready;
+      const token = await M.getToken(M.getMessaging(app), { serviceWorkerRegistration: reg });
+      if (!token) return null;
+      await F.setDoc(F.doc(db, 'families', fid(), 'devices', auth.currentUser.uid), { fcmToken: token, pushAt: Date.now(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone, ...prefs }, { merge: true });
+      return token;
+    },
+    async setPushPrefs(prefs) { if (fid() && auth.currentUser) await F.setDoc(F.doc(db, 'families', fid(), 'devices', auth.currentUser.uid), prefs, { merge: true }); },
     // الدوري بين العوائل: leagues/{lid} فيه العوائل المشتركة، وكل عائلة تنشر نسبها فقط في scores/{fid}
     async createLeague(name) {
       for (let tries = 0; tries < 5; tries++) {
@@ -653,6 +666,37 @@ async function pushLocal(title, body) {
   } catch (e) { console.warn(e); }
   toast(`${title} · ${body}`, 5000);
 }
+// الإشعارات الحقيقية (تجي حتى لو التطبيق مقفل): تحتاج موافقة الجوال، وفي الآيفون لازم يكون مثبت على الشاشة الرئيسية
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushPossible = () => store?.mode === 'cloud' && 'serviceWorker' in navigator && 'Notification' in window && 'PushManager' in window;
+const pushOn = () => pushPossible() && Notification.permission === 'granted' && localStorage.getItem('nj_push') === '1';
+async function turnOnPush(prefs) {
+  if (isIOS() && !isStandalone()) { toast('في الآيفون: ثبّت الموقع على الشاشة الرئيسية أول (زر المشاركة ⬆️ ثم إضافة إلى الشاشة الرئيسية)، وافتحه من هناك', 8000); return false; }
+  if (!pushPossible()) { toast('هالجهاز ما يدعم الإشعارات'); return false; }
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast('ما انسمح بالإشعارات. تقدر تفعلها من إعدادات الجوال'); return false; }
+    const t = await store.enablePush(prefs);
+    if (!t) { toast('هالمتصفح ما يدعم الإشعارات'); return false; }
+    localStorage.setItem('nj_push', '1'); toast('تفعّلت الإشعارات 🔔'); return true;
+  } catch (e) { console.warn(e); toast('ما قدرنا نفعل الإشعارات، جرّب مرة ثانية'); return false; }
+}
+// نجدد الرمز بهدوء كل ما فتح التطبيق (عشان يروح الإشعار للي داخل الحين)
+function refreshPush() { if (pushOn()) store.enablePush().catch(e => console.warn(e)); }
+function pushCard(el) {
+  const draw = () => {
+    const on = pushOn(); const ios = isIOS() && !isStandalone();
+    el.innerHTML = `<div class="card"><h3 style="margin-top:0">🔔 إشعارات ولي الأمر</h3>
+      <p class="small muted" style="margin-top:0">يوصلك إشعار على هالجوال لما واحد من العيال يسجل شيء ينتظر اعتمادك، أو يطلب انضمام أو تعديل صفحته، حتى لو التطبيق مقفل.</p>
+      ${on ? '<p><b>✅ مفعّلة على هالجهاز</b></p><button class="btn ghost sm" id="pushTest">جرّب إشعار</button>'
+        : ios ? '<p class="small">📲 في الآيفون: ثبّت الموقع على الشاشة الرئيسية أول (من Safari: زر المشاركة ⬆️ ثم «إضافة إلى الشاشة الرئيسية»)، وافتحه من الأيقونة، وبعدها فعّلها من هنا.</p>'
+        : pushPossible() ? '<button class="btn blue block" id="pushOn">🔔 فعّل الإشعارات على هالجوال</button>' : '<p class="small muted">هالجهاز أو المتصفح ما يدعم الإشعارات.</p>'}</div>`;
+    if ($('#pushOn', el)) $('#pushOn', el).onclick = async () => { await turnOnPush({ pushApprove: true }); draw(); };
+    if ($('#pushTest', el)) $('#pushTest', el).onclick = () => pushLocal('⭐ نجوم البيت', 'هذا مثال على الإشعار 👍');
+  };
+  draw();
+}
 function kidNotifier(k) {
   if (!k || session().asParent || !state.loaded.entries) return;
   const pr = notifyPrefs(k); if (!pr.cap) return;
@@ -686,11 +730,11 @@ function notifyCard(el, k, byParent) {
       ${Object.entries(NOTIFY_TYPES).map(([t, label]) => { const ok = allowed(kk, t); return `<label class="row small nt-row ${ok ? '' : 'off'}"><input type="checkbox" data-nt="${t}" ${pr[t] && ok ? 'checked' : ''} ${ok || byParent ? '' : 'disabled'}> ${label}${ok ? '' : ' <small>(موقفة من بابا وماما)</small>'}</label>`; }).join('')}
       ${byParent ? `<div class="bset"><label>الحد الأقصى باليوم</label><input class="t" id="ntCap" inputmode="numeric" value="${pr.cap}"></div>
         <div class="small muted">كأب أو أم: الإلغاء من هنا يوقفها عنه (ما يقدر يشغلها).</div>` : ''}
-      ${perm === 'default' ? '<button class="btn blue block" id="ntPerm" style="margin-top:8px">🔔 فعّل الإشعارات على هالجوال</button>' : perm === 'denied' ? '<p class="small muted">الإشعارات مقفلة من إعدادات الجوال.</p>' : ''}</div>`;
+      ${byParent ? '' : perm === 'denied' ? '<p class="small muted">الإشعارات مقفلة من إعدادات الجوال.</p>' : pushOn() || (perm === 'granted' && !pushPossible()) ? '' : isIOS() && !isStandalone() ? '<p class="small muted">📲 عشان توصلك الإشعارات في الآيفون: ثبّت الموقع على الشاشة الرئيسية وافتحه من هناك.</p>' : '<button class="btn blue block" id="ntPerm" style="margin-top:8px">🔔 فعّل الإشعارات على هالجوال</button>'}</div>`;
     const setK = fn => saveFresh(c => { const m = c.members.find(x => x.id === k.id); if (m) fn(m); }).then(draw);
     $$('[data-nt]', el).forEach(i => i.onchange = () => setK(m => { const t = i.dataset.nt; if (byParent) { m.notifyAllow = { ...(m.notifyAllow || {}), [t]: i.checked }; } m.notify = { ...(m.notify || {}), [t]: i.checked }; }));
     if ($('#ntCap', el)) $('#ntCap', el).onchange = e => setK(m => { m.notify = { ...(m.notify || {}), cap: clamp(Number(e.target.value) || 0, 0, 6) }; });
-    if ($('#ntPerm', el)) $('#ntPerm', el).onclick = async () => { try { await Notification.requestPermission(); } catch {} draw(); };
+    if ($('#ntPerm', el)) $('#ntPerm', el).onclick = async () => { await turnOnPush(); draw(); };
   };
   draw();
   return { update() { safeUpdate(el, draw); } };
@@ -729,6 +773,7 @@ async function start() {
     return;
   }
   connect();
+  setTimeout(refreshPush, 5000);
 }
 // نربط الجهاز ببيانات العائلة (بعد التشغيل، أو بعد إنشاء عائلة أو الانضمام لها)
 function connect() {
@@ -758,7 +803,7 @@ function saveSnapshot() {
 function session() { try { return JSON.parse(localStorage.getItem(LS.session)); } catch { return null; } }
 function setSession(s) {
   if (s) localStorage.setItem(LS.session, JSON.stringify(s)); else localStorage.removeItem(LS.session);
-  if (s && !s.asParent) { const m = member(s.id); if (m) touchDevice({ role: m.role, memberId: m.id, name: m.name }); }
+  if (s && !s.asParent) { const m = member(s.id); if (m) { touchDevice({ role: m.role, memberId: m.id, name: m.name }); refreshPush(); } }
 }
 // اسم الجهاز في قائمة الأجهزة: نوعه + آخر من دخل منه
 const deviceKind = () => { const u = navigator.userAgent; return /iPad/.test(u) ? 'آيباد' : /iPhone/.test(u) ? 'آيفون' : /Android/.test(u) ? (/Mobile/.test(u) ? 'جوال أندرويد' : 'تابلت أندرويد') : /Windows/.test(u) ? 'كمبيوتر ويندوز' : /Mac/.test(u) ? 'ماك' : /CrOS/.test(u) ? 'كروم بوك' : 'جهاز'; };
@@ -1881,8 +1926,9 @@ function approveTab(el, me) {
   const base = {}; const praise = {};
   const update = () => {
     const pend = sortedEntries().filter(e => e.status === 'pending' && kids().includes(member(e.kidId)));
-    const extra = approveExtras();
-    if (!pend.length) { el.innerHTML = extra || `<div class="card empty"><span class="ic">🎉</span>ما في شيء بانتظار الاعتماد</div>`; bindApproveExtras(el); return; }
+    const extra = (pushPossible() && !pushOn() && !localStorage.getItem('nj_push_nudge') ? `<div class="card push-nudge"><b>🔔 تبي يوصلك إشعار لما العيال يسجلون؟</b><div class="row" style="margin-top:8px"><button class="btn blue sm" id="nudgeOn">فعّلها</button><button class="btn ghost sm" id="nudgeNo">مو الحين</button></div></div>` : '') + approveExtras();
+    const bindNudge = () => { if ($('#nudgeOn', el)) { $('#nudgeOn', el).onclick = async () => { await turnOnPush({ pushApprove: true }); update(); }; $('#nudgeNo', el).onclick = () => { localStorage.setItem('nj_push_nudge', '1'); update(); }; } };
+    if (!pend.length) { el.innerHTML = extra + (approveExtras() ? '' : `<div class="card empty"><span class="ic">🎉</span>ما في شيء بانتظار الاعتماد</div>`); bindApproveExtras(el); bindNudge(); return; }
     el.innerHTML = extra + pend.map(e => {
       const k = member(e.kidId); const c = cat(e.catId); const b = base[e.id] ?? (Number(e.base) || settings().defaultPts || 10);
       const said = e.kind === 'proud' ? '🌟 شيء يفتخر فيه' : e.selfLevel ? `يقول: ${LEVELS[e.selfLevel]?.icon} ${LEVELS[e.selfLevel]?.kid}` : '';
@@ -1901,7 +1947,7 @@ function approveTab(el, me) {
           <button data-ok="${esc(e.id)}" data-lv="none" class="none"><span>⚪</span>ما ينحسب<small>0</small></button>
         </div></div>`;
     }).join('');
-    bindApproveExtras(el);
+    bindApproveExtras(el); bindNudge();
     $$('[data-dec],[data-inc]', el).forEach(btn => btn.onclick = () => {
       const id = btn.dataset.dec || btn.dataset.inc; const e = state.entries.find(x => x.id === id);
       const cur = base[id] ?? (Number(e.base) || settings().defaultPts || 10);
@@ -2089,6 +2135,7 @@ function settingsTab(el) {
       <div class="card" style="margin-top:14px"><h3 style="margin-top:0">📺 رابط شاشة العرض</h3>
         <input class="t" readonly value="${esc(displayUrl)}" id="durl" style="direction:ltr">
         <div class="row" style="margin-top:8px"><button class="btn blue sm" id="copy">نسخ الرابط</button><button class="btn ghost sm" id="backup">تنزيل نسخة احتياطية</button></div></div>
+      <div id="pushc"></div>
       <div id="devices"></div>
       <div class="card"><h3 style="margin-top:0">📱 هذا الجهاز</h3><p class="small muted" style="margin-top:0">تفصل هالجهاز عن العائلة (البيانات تظل محفوظة، وترجع بالرمز).</p>
         <button class="btn ghost sm" id="leave">فصل هذا الجهاز</button></div>`;
@@ -2135,7 +2182,7 @@ function settingsTab(el) {
     $$('[data-sc]', el).forEach(b => b.onclick = () => { d.settings.scoring = b.dataset.sc; draw(); });
     $$('[data-rp]', el).forEach(b => b.onclick = () => { d.settings.remindedPct = +b.dataset.rp; draw(); });
     $$('[data-pd]', el).forEach(b => b.onclick = () => { d.settings.period = b.dataset.pd; draw(); });
-    stopDev?.(); stopDev = devicesCard($('#devices', el));
+    stopDev?.(); stopDev = devicesCard($('#devices', el)); pushCard($('#pushc', el));
     $('#leave', el).onclick = () => { if (leaveArmed) leaveFamily(); else { leaveArmed = true; $('#leave', el).textContent = 'متأكد؟ اضغط مرة ثانية'; } };
     $('#st', el).onchange = e => (d.settings.speakTime = e.target.value || '19:30');
     $('#so', el).onchange = e => (d.settings.speakOn = e.target.checked);

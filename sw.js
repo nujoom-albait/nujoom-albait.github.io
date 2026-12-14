@@ -1,5 +1,5 @@
 // يحفظ نسخة من الصفحة في الجهاز عشان تفتح حتى لو النت مقطوع
-const CACHE = 'nujoom-v14';
+const CACHE = 'nujoom-v15';
 const SHELL = ['./icon-192.png', './', './index.html', './app.js', './templates.js', './style.css', './firebase-config.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {
@@ -32,8 +32,23 @@ self.addEventListener('fetch', e => {
   );
 });
 
+// إشعار من السيرفر (يوصل حتى لو التطبيق مقفل)
+self.addEventListener('push', e => {
+  let j = {}; try { j = e.data ? e.data.json() : {}; } catch { j = { data: { body: e.data && e.data.text() } }; }
+  const d = j.data || {}; const n = j.notification || {};
+  e.waitUntil(self.registration.showNotification(d.title || n.title || '⭐ نجوم البيت', {
+    body: d.body || n.body || '', icon: 'icon-192.png', badge: 'icon-192.png', lang: 'ar', dir: 'rtl',
+    tag: d.tag || undefined, renotify: !!d.tag, data: { url: d.url || './' },
+  }));
+});
+
 // الضغط على الإشعار يفتح التطبيق
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window' }).then(l => (l[0] ? l[0].focus() : self.clients.openWindow('./'))));
+  const url = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(l => {
+    const c = l.find(x => x.url.startsWith(self.registration.scope));
+    if (c) { c.focus(); return c.navigate ? c.navigate(url).catch(() => {}) : undefined; }
+    return self.clients.openWindow(url);
+  }));
 });
