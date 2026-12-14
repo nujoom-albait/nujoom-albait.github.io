@@ -1,4 +1,8 @@
-// إعدادات قاعدة البيانات (Firebase).
-// طالما القيمة null، الصفحة تشتغل في "وضع التجربة" والبيانات تنحفظ على نفس الجهاز فقط.
-// بعد ما تسوي مشروع Firebase، الصق الإعدادات هنا بدال null.
-window.FIREBASE_CONFIG = null;
+window.FIREBASE_CONFIG = {
+  apiKey: "AIzaSyBNiTjVCRoFqJ6dkp1kBvp9SoftUpDbsJg",
+  authDomain: "nujoom-albait-5f152.firebaseapp.com",
+  projectId: "nujoom-albait-5f152",
+  storageBucket: "nujoom-albait-5f152.firebasestorage.app",
+  messagingSenderId: "866124305928",
+  appId: "1:866124305928:web:1a48e9f07266e82fbce3bd"
+};
