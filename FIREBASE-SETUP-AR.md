@@ -12,7 +12,7 @@
 1. من القائمة الجانبية: **Build ← Authentication ← Get started**.
 2. تبويب **Sign-in method** ← اختار **Anonymous** ← فعّل **Enable** ← **Save**.
 3. بنفس الصفحة اضغط **Add new provider** ← اختار **Google** ← فعّل **Enable** ← اختار إيميلك في خانة **Support email** ← **Save**. (هذا عشان الوالدين يدخلون بحساب Google)
-3. تبويب **Settings ← Authorized domains ← Add domain** واكتب: `tawadfund.github.io`
+3. تبويب **Settings ← Authorized domains ← Add domain** واكتب: `nujoom-albait.github.io`
 
 ## ٣. أنشئ قاعدة البيانات
 1. **Build ← Firestore Database ← Create database**.
