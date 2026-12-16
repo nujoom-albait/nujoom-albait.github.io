@@ -2200,6 +2200,9 @@ function settingsTab(el) {
         <p class="small muted" style="margin:4px 0 0">الشاشة تمدح متصدر الأسبوع وتشجع الباقين بشكل جماعي (بدون ما تذكر مين الأخير).</p>
         <button class="btn blue sm" id="annNow" style="margin-top:8px">📣 خل الشاشة تتكلم الحين</button>
         <label class="f">نقاط "شيء أفتخر فيه" المقترحة</label><input class="t" id="dp" inputmode="numeric" value="${d.settings.defaultPts || 10}"></div>
+      <div class="card"><h3 style="margin-top:0">📺 حجم الكلام والصور في شاشة البيت</h3>
+        <div class="seg" id="dsz">${[['normal', 'عادي'], ['large', 'كبير'], ['xl', 'كبير جدًا']].map(([v, l]) => `<button data-dsz="${v}" class="${(d.settings.displaySize || 'large') === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <p class="small muted" style="margin:6px 0 0">وتقدر تكبّر أو تصغّر من الشاشة نفسها: حرّك الماوس عليها وبتطلع أزرار A＋ و A－ (تنحفظ لهالشاشة بس).</p></div>
       <div class="card" id="adhanCard"></div>
       <div class="card"><h3 style="margin-top:0">🏅 الأوسمة</h3>
         <p class="small muted" style="margin-top:0">كل مساحة هدفها الأسبوعي ${Math.max(1, Math.round((d.settings.weeklyTarget || 400) / Math.max(1, d.categories.length)))} نقطة (هدف الأسبوع ÷ عدد المساحات).</p>
@@ -2267,6 +2270,7 @@ function settingsTab(el) {
     $('#st', el).onchange = e => (d.settings.speakTime = e.target.value || '19:30');
     $('#so', el).onchange = e => (d.settings.speakOn = e.target.checked);
     adhanSettings($('#adhanCard', el), d);
+    $$('[data-dsz]', el).forEach(b => b.onclick = () => { d.settings.displaySize = b.dataset.dsz; $$('[data-dsz]', el).forEach(x => x.classList.toggle('on', x === b)); localStorage.removeItem('nj_dz'); });
     $('#annNow', el).onclick = () => { store.saveConfig({ ...JSON.parse(JSON.stringify(state.config)), announceAt: Date.now() }).catch(fail); toast('📣 الشاشة بتتكلم الحين'); };
     $('#copy', el).onclick = () => { navigator.clipboard?.writeText(displayUrl).then(() => toast('انسخ ✅'), () => $('#durl').select()); };
     $('#backup', el).onclick = () => {
@@ -2346,8 +2350,13 @@ function speak(text) {
   } catch {}
 }
 
+// حجم عناصر الشاشة: إعداد للعائلة، وكل جهاز شاشة يقدر يكبّر أو يصغّر لنفسه
+const DZ = { normal: 1, large: 1.3, xl: 1.6 };
+const displayZoom = () => { const loc = Number(localStorage.getItem('nj_dz')); return loc > 0 ? loc : DZ[settings().displaySize || 'large'] || 1.3; };
 function displayView() {
   const app = $('#app');
+  const applyDz = v => { app.style.setProperty('--dz', v); app.style.setProperty('--dzh', 1 + (v - 1) * .5); };
+  applyDz(displayZoom());
   const clouds = ['☁️', '☁️', '☁️', '🎈'].map((c, i) => `<span style="top:${10 + i * 20}%;animation-duration:${80 + i * 25}s;animation-delay:-${i * 23}s">${c}</span>`).join('');
   app.innerHTML = `<div class="display">
     <div class="clouds">${clouds}</div>
@@ -2358,7 +2367,11 @@ function displayView() {
     <div class="d-stage" id="stage"></div>
     <div class="d-foot"><span class="lbl">آخر الإنجازات</span><div class="ticker"><div class="track" id="tick"></div></div><span class="d-reward" id="rew"></span></div>
     <button class="icon-btn d-fs" id="fs">⛶ ملء الشاشة</button>
+    <div class="d-size"><button id="dzUp" title="كبّر">A＋</button><button id="dzDown" title="صغّر">A－</button></div>
   </div>`;
+  const setDz = v => { v = Math.round(Math.min(2.2, Math.max(.8, v)) * 10) / 10; localStorage.setItem('nj_dz', v); applyDz(v); toast(`حجم الشاشة ${Math.round(v * 100)}%`); };
+  $('#dzUp').onclick = () => setDz(displayZoom() + .1);
+  $('#dzDown').onclick = () => setDz(displayZoom() - .1);
   $('#fs').onclick = () => { document.documentElement.requestFullscreen?.().catch(() => {}); window.speechSynthesis?.getVoices(); };
   window.speechSynthesis?.getVoices?.();
 
@@ -2411,7 +2424,7 @@ function displayView() {
       return `<div class="pod">
         <div class="pod-face">${lead ? '<div class="crown">👑</div>' : ''}<div class="decor">${decorHtml(dec.items)}</div>${faceHtml(x.k, dec.tier, 'kav')}</div>
         <div class="pod-name">${esc(x.k.name)}${flameOf(x.k.id, 'all')}</div>
-        <div class="pod-block" style="height:${heights[x.rank] || 26}%;--c:${esc(x.k.color)}">
+        <div class="pod-block" style="--h:${heights[x.rank] || 26}%;--c:${esc(x.k.color)}">
           <div class="pod-rank">${medal[x.rank] || x.rank}</div>
           <div class="pod-pts ${bump ? 'bump' : ''}">${x.t.pts}<small> نقطة</small></div>
           <div class="pod-goal"><span style="width:${Math.round(pct * 100)}%"></span></div>
@@ -2561,7 +2574,7 @@ function displayView() {
     document.body.appendChild(b); b.onclick = e => { e.stopPropagation(); unlockAudio(); toast('تمام 🔊 الأذان جاهز'); };
     document.addEventListener('pointerdown', unlockAudio, { once: true });
   }
-  return { update, destroy() { timers.forEach(clearInterval); clearTimeout(sceneTimer); document.removeEventListener('visibilitychange', onVis); lock?.release?.(); stopAdhan(); document.getElementById('adhanUnlock')?.remove(); $('#celebrate').hidden = true; } };
+  return { update, destroy() { timers.forEach(clearInterval); clearTimeout(sceneTimer); document.removeEventListener('visibilitychange', onVis); lock?.release?.(); stopAdhan(); document.getElementById('adhanUnlock')?.remove(); app.style.removeProperty('--dz'); app.style.removeProperty('--dzh'); $('#celebrate').hidden = true; } };
 }
 
 start();
