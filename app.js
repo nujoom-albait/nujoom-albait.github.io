@@ -171,6 +171,20 @@ async function firebaseStore(cfg) {
   const col = c => F.collection(db, 'families', fid(), c);
   const bg = p => { p.catch(fail); };
   const unsubs = []; let subHandlers = null;
+  // الحساب مربوط من قبل بجهاز ثاني: ندخل فيه ونربط هالجهاز بالعائلة من جديد
+  const adoptGoogle = async (e, saved) => {
+    if (e.code !== 'auth/credential-already-in-use' && e.code !== 'auth/email-already-in-use') throw e;
+    const cred = Au.GoogleAuthProvider.credentialFromError(e); if (!cred) throw e;
+    const code = saved?.code || state.config?.joinCode; const id = saved?.fid || fid();
+    await Au.signInWithCredential(auth, cred);
+    if (id && code) await F.setDoc(F.doc(db, 'families', id, 'devices', auth.currentUser.uid), { code, joinedAt: Date.now() }, { merge: true });
+    if (id && subHandlers) store.subscribe(subHandlers);
+  };
+  const pendingRedirect = sessionStorage.getItem('nj_g_redirect');
+  if (pendingRedirect) {
+    sessionStorage.removeItem('nj_g_redirect');
+    try { await Au.getRedirectResult(auth); } catch (e) { try { await adoptGoogle(e, JSON.parse(pendingRedirect)); } catch (e2) { console.warn(e2); setTimeout(() => toast('ما ضبط الدخول بقوقل (' + (e2.code || e2.message) + ')', 8000), 1500); } }
+  }
   return {
     mode: 'cloud',
     familyId: fid,
@@ -221,14 +235,13 @@ async function firebaseStore(cfg) {
     googleUser() { const u = auth.currentUser; const g = u?.providerData?.find(x => x.providerId === 'google.com'); return g ? { email: g.email, name: g.displayName } : null; },
     async signInGoogle() {
       const provider = new Au.GoogleAuthProvider(); provider.setCustomParameters({ prompt: 'select_account' });
+      // التطبيق المثبت على الآيفون ما يدعم النوافذ المنبثقة: نروح لصفحة قوقل ونرجع
+      const useRedirect = window.NJ_SELF_AUTH && (matchMedia('(display-mode: standalone)').matches || navigator.standalone === true);
+      if (useRedirect) { sessionStorage.setItem('nj_g_redirect', JSON.stringify({ fid: fid(), code: state.config?.joinCode })); await Au.linkWithRedirect(auth.currentUser, provider); return null; }
       try { await Au.linkWithPopup(auth.currentUser, provider); }
       catch (e) {
-        if (e.code !== 'auth/credential-already-in-use' && e.code !== 'auth/email-already-in-use') throw e;
-        const cred = Au.GoogleAuthProvider.credentialFromError(e); if (!cred) throw e;
-        const code = state.config?.joinCode; const id = fid();
-        await Au.signInWithCredential(auth, cred);
-        if (id && code) await F.setDoc(F.doc(db, 'families', id, 'devices', auth.currentUser.uid), { code, joinedAt: Date.now() }, { merge: true });
-        if (id) this.subscribe(subHandlers);
+        if (window.NJ_SELF_AUTH && /popup-blocked|operation-not-supported|cancelled-popup/.test(e.code || '')) { sessionStorage.setItem('nj_g_redirect', JSON.stringify({ fid: fid(), code: state.config?.joinCode })); await Au.linkWithRedirect(auth.currentUser, provider); return null; }
+        await adoptGoogle(e);
       }
       return this.googleUser();
     },
@@ -1155,8 +1168,13 @@ function googleGate(app, parent, ok, back) {
     <button class="btn ghost block" id="gBack" style="margin-top:8px">رجوع</button></div></div>`;
   $('#gBack').onclick = back;
   $('#gIn').onclick = async () => {
-    try { const g = await store.signInGoogle(); if (check(g)) ok(); }
-    catch (e) { console.warn(e); toast(e.code === 'auth/popup-closed-by-user' ? 'انلغى الدخول' : e.code === 'auth/operation-not-allowed' ? 'دخول Google مو مفعّل في Firebase' : 'ما قدرنا ندخل، حاول مرة ثانية'); }
+    try { const g = await store.signInGoogle(); if (g && check(g)) ok(); }
+    catch (e) {
+      console.warn(e);
+      const c = e.code || e.message || '';
+      const msg = /popup-closed|cancelled-popup/.test(c) ? 'انقفلت نافذة قوقل قبل ما يكمل الدخول' : /popup-blocked/.test(c) ? 'المتصفح منع نافذة قوقل. اسمح بالنوافذ المنبثقة وجرب مرة ثانية' : /operation-not-allowed/.test(c) ? 'دخول Google مو مفعّل في Firebase' : /unauthorized-domain/.test(c) ? 'رابط الموقع مو مضاف في Firebase (Authorized domains)' : /network/.test(c) ? 'في مشكلة اتصال، جرب مرة ثانية' : 'ما قدرنا ندخل';
+      toast(`${msg} · (${c})`, 9000);
+    }
   };
 }
 
