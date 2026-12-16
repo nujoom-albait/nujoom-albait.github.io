@@ -551,3 +551,9 @@ body.display-mode #app { width: 100vw; height: 100vh; container-type: size; over
 .founder p { margin: 0 0 10px; }
 .founder-sign { font-weight: 900; text-align: left; font-size: 18px; }
 .intro-cta { margin-top: 22px; }
+
+/* الأذان */
+.adhan-unlock { position: fixed; bottom: 2cqh; left: 50%; transform: translateX(-50%); z-index: 50; background: #fff; color: #333; border: 0; border-radius: 30px; padding: 1.2cqh 2.4cqw; font: inherit; font-weight: 800; font-size: 2.2cqh; box-shadow: 0 6px 20px #0004; cursor: pointer; }
+.ad-prayers { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.chip-check { display: inline-flex; align-items: center; gap: 4px; background: #f3efe6; border-radius: 20px; padding: 4px 10px; font-size: 15px; }
+.chip-check small { color: #888; }

@@ -646,6 +646,34 @@ function prayerTimes(date = new Date()) {
   return Object.fromEntries(Object.entries(t).map(([k, h]) => [k, at(h)]));
 }
 const PRAYER_NAMES = { fajr: 'الفجر', sunrise: 'الشروق', dhuhr: 'الظهر', asr: 'العصر', maghrib: 'المغرب', isha: 'العشاء' };
+// ---------- الأذان في شاشة البيت ----------
+// الصوت: ملف على نفس الجهاز (يُحفظ في المتصفح) أو رابط mp3، أو الأذان المرفوع مع الموقع
+const ADHAN_PRAYERS = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
+const adhanCfg = () => ({ on: false, volume: 80, url: '', fajrUrl: '', ...(settings().adhan || {}), prayers: { fajr: true, dhuhr: false, asr: false, maghrib: false, isha: false, ...(settings().adhan?.prayers || {}) } });
+const adhanIDB = (mode, fn) => new Promise((res, rej) => { const o = indexedDB.open('nj_audio', 1); o.onupgradeneeded = () => o.result.createObjectStore('f'); o.onerror = () => rej(o.error); o.onsuccess = () => { const tx = o.result.transaction('f', mode); const r = fn(tx.objectStore('f')); tx.oncomplete = () => res(r?.result); tx.onerror = () => rej(tx.error); }; });
+const adhanSaveFile = (key, blob) => adhanIDB('readwrite', st => blob ? st.put(blob, key) : st.delete(key));
+const adhanGetFile = key => adhanIDB('readonly', st => st.get(key)).catch(() => null);
+let adhanAudio = null, adhanUrlNow = null;
+async function adhanSrc(prayer) {
+  const a = adhanCfg(); const fj = prayer === 'fajr';
+  const blob = (fj && await adhanGetFile('fajr')) || await adhanGetFile('main');
+  if (blob) { if (adhanUrlNow) URL.revokeObjectURL(adhanUrlNow); adhanUrlNow = URL.createObjectURL(blob); return adhanUrlNow; }
+  return (fj && a.fajrUrl) || a.url || window.NJ_ADHAN_DEFAULT || '';
+}
+async function playAdhan(prayer) {
+  const src = await adhanSrc(prayer); if (!src) return false;
+  stopAdhan();
+  adhanAudio = new Audio(src); adhanAudio.volume = Math.min(1, Math.max(0, (adhanCfg().volume ?? 80) / 100));
+  try { await adhanAudio.play(); return true; } catch (e) { console.warn(e); adhanAudio = null; return false; }
+}
+function stopAdhan() { if (adhanAudio) { adhanAudio.pause(); adhanAudio = null; } }
+// المتصفح ما يشغل صوت إلا بعد ضغطة على الصفحة: ضغطة وحدة بعد فتح الشاشة تكفي
+let adhanUnlocked = false;
+function unlockAudio() {
+  if (adhanUnlocked) return; adhanUnlocked = true;
+  try { const a = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='); a.volume = 0; a.play().catch(() => {}); } catch {}
+  document.getElementById('adhanUnlock')?.remove();
+}
 function nextPrayer(now = Date.now()) {
   const t = prayerTimes(new Date(now)); if (!t) return null;
   const k = Object.keys(t).find(x => x !== 'sunrise' && t[x] > now);
@@ -2075,6 +2103,39 @@ function resizeImage(file, size = 320, keepRatio = false) {
   });
 }
 
+function adhanSettings(el, d) {
+  const a = d.settings.adhan = { on: false, volume: 80, url: '', fajrUrl: '', ...(d.settings.adhan || {}), prayers: { fajr: true, dhuhr: false, asr: false, maghrib: false, isha: false, ...(d.settings.adhan?.prayers || {}) } };
+  const draw = async () => {
+    const hasMain = !!(await adhanGetFile('main')), hasFajr = !!(await adhanGetFile('fajr'));
+    const t = prayerTimes();
+    el.innerHTML = `<h3 style="margin-top:0">🕌 الأذان في شاشة البيت</h3>
+      <label class="row"><input type="checkbox" id="adOn" ${a.on ? 'checked' : ''}> <b>شغّل الأذان في الشاشة</b></label>
+      <div class="ad-prayers">${ADHAN_PRAYERS.map(k => `<label class="chip-check"><input type="checkbox" data-adp="${k}" ${a.prayers[k] ? 'checked' : ''}> ${PRAYER_NAMES[k]}${t ? ` <small>${hm(t[k])}</small>` : ''}</label>`).join('')}</div>
+      <label class="f">مستوى الصوت <small id="adVolV">${a.volume}%</small></label><input type="range" min="10" max="100" step="5" id="adVol" value="${a.volume}" style="width:100%">
+      <label class="f">صوت الأذان</label>
+      <div class="small">📁 ملف على هالجهاز: ${hasMain ? '<b>✅ محفوظ</b> <button class="btn ghost sm" data-adclr="main">إزالة</button>' : '<span class="muted">ما في</span>'}</div>
+      <input type="file" accept="audio/*" id="adFile" class="t" style="margin:4px 0 8px">
+      <div class="small">🌅 أذان خاص للفجر (اختياري): ${hasFajr ? '<b>✅ محفوظ</b> <button class="btn ghost sm" data-adclr="fajr">إزالة</button>' : '<span class="muted">نفس الأذان العادي</span>'}</div>
+      <input type="file" accept="audio/*" id="adFajrFile" class="t" style="margin:4px 0 8px">
+      <label class="f">أو رابط ملف mp3 (يشتغل على كل شاشات العائلة)</label><input class="t" id="adUrl" dir="ltr" placeholder="https://.../adhan.mp3" value="${esc(a.url)}">
+      <div class="row" style="margin-top:10px"><button class="btn blue sm" id="adTest">▶︎ جرّب الصوت</button><button class="btn ghost sm" id="adStop">⏹ إيقاف</button></div>
+      <p class="small muted" style="margin:8px 0 0">💡 الملف المحفوظ «على هالجهاز» لازم تختاره من جهاز الشاشة نفسه (اللابتوب اللي ورا التلفزيون). وبعد ما تفتح الشاشة، اضغط عليها ضغطة وحدة عشان المتصفح يسمح بالصوت. وخل اللابتوب ما ينام، والتلفزيون شغّال أو الصوت طالع من اللابتوب.</p>`;
+    $('#adOn', el).onchange = e => (a.on = e.target.checked);
+    $$('[data-adp]', el).forEach(i => i.onchange = () => (a.prayers[i.dataset.adp] = i.checked));
+    $('#adVol', el).oninput = e => { a.volume = Number(e.target.value); $('#adVolV', el).textContent = a.volume + '%'; if (adhanAudio) adhanAudio.volume = a.volume / 100; };
+    $('#adUrl', el).onchange = e => (a.url = e.target.value.trim());
+    const saveF = (key, inp) => inp.onchange = async () => { const f = inp.files[0]; if (!f) return; if (f.size > 25e6) return toast('الملف كبير، اختر ملف أصغر من 25 ميغا'); try { await adhanSaveFile(key, f); toast('انحفظ الأذان على هالجهاز ✅'); draw(); } catch (e) { console.warn(e); toast('ما قدرنا نحفظ الملف'); } };
+    saveF('main', $('#adFile', el)); saveF('fajr', $('#adFajrFile', el));
+    $$('[data-adclr]', el).forEach(b => b.onclick = async () => { await adhanSaveFile(b.dataset.adclr, null); draw(); });
+    $('#adTest', el).onclick = async () => {
+      const saved = state.config.settings.adhan; state.config.settings.adhan = a;
+      const ok = await playAdhan('fajr'); state.config.settings.adhan = saved;
+      if (!ok) toast('ما في صوت أذان. اختر ملف أو حط رابط');
+    };
+    $('#adStop', el).onclick = stopAdhan;
+  };
+  draw();
+}
 function settingsTab(el) {
   const d = JSON.parse(JSON.stringify(state.config));
   d.settings = { ...settings(), ...(d.settings || {}) };
@@ -2139,6 +2200,7 @@ function settingsTab(el) {
         <p class="small muted" style="margin:4px 0 0">الشاشة تمدح متصدر الأسبوع وتشجع الباقين بشكل جماعي (بدون ما تذكر مين الأخير).</p>
         <button class="btn blue sm" id="annNow" style="margin-top:8px">📣 خل الشاشة تتكلم الحين</button>
         <label class="f">نقاط "شيء أفتخر فيه" المقترحة</label><input class="t" id="dp" inputmode="numeric" value="${d.settings.defaultPts || 10}"></div>
+      <div class="card" id="adhanCard"></div>
       <div class="card"><h3 style="margin-top:0">🏅 الأوسمة</h3>
         <p class="small muted" style="margin-top:0">كل مساحة هدفها الأسبوعي ${Math.max(1, Math.round((d.settings.weeklyTarget || 400) / Math.max(1, d.categories.length)))} نقطة (هدف الأسبوع ÷ عدد المساحات).</p>
         <div class="bset"><label>🌟 النسبة المطلوبة</label><input class="t" data-b="good" inputmode="numeric" value="${(d.badges || {}).good ?? 80}"><span>%</span></div>
@@ -2204,6 +2266,7 @@ function settingsTab(el) {
     $('#leave', el).onclick = () => { if (leaveArmed) leaveFamily(); else { leaveArmed = true; $('#leave', el).textContent = 'متأكد؟ اضغط مرة ثانية'; } };
     $('#st', el).onchange = e => (d.settings.speakTime = e.target.value || '19:30');
     $('#so', el).onchange = e => (d.settings.speakOn = e.target.checked);
+    adhanSettings($('#adhanCard', el), d);
     $('#annNow', el).onclick = () => { store.saveConfig({ ...JSON.parse(JSON.stringify(state.config)), announceAt: Date.now() }).catch(fail); toast('📣 الشاشة بتتكلم الحين'); };
     $('#copy', el).onclick = () => { navigator.clipboard?.writeText(displayUrl).then(() => toast('انسخ ✅'), () => $('#durl').select()); };
     $('#backup', el).onclick = () => {
@@ -2414,7 +2477,11 @@ function displayView() {
     // وقت الصلاة: تنبيه هادي بدون احتفال
     const t = prayerTimes(); if (!t) return;
     const k = Object.keys(t).find(x => x !== 'sunrise' && Math.abs(Date.now() - t[x]) < 60000);
-    if (k && k !== lastPrayerKey && ready) { lastPrayerKey = k; queue.unshift({ emoji: '🕌', title: `حان الآن وقت صلاة ${PRAYER_NAMES[k]}`, text: 'يلا يا أبطال، نقوم للصلاة 🤍', ms: 12000, confetti: false, speak: settings().speakOn !== false ? `حان الآن وقت صلاة ${PRAYER_NAMES[k]}` : '' }); showNext(); }
+    if (k && k !== lastPrayerKey && ready) {
+      lastPrayerKey = k; const ad = adhanCfg(); const withAdhan = ad.on && ad.prayers[k];
+      queue.unshift({ emoji: '🕌', title: `حان الآن وقت صلاة ${PRAYER_NAMES[k]}`, text: withAdhan ? (k === 'fajr' ? 'صباح الخير والبركة 🤍 يلا نقوم للصلاة' : 'يلا يا أبطال، نقوم للصلاة 🤍') : 'يلا يا أبطال، نقوم للصلاة 🤍', ms: withAdhan ? 180000 : 12000, confetti: false, adhan: withAdhan ? k : null, speak: !withAdhan && settings().speakOn !== false ? `حان الآن وقت صلاة ${PRAYER_NAMES[k]}` : '' });
+      showNext();
+    }
   };
   const showNext = () => {
     if (showing || !queue.length) return;
@@ -2427,7 +2494,13 @@ function displayView() {
     box.hidden = false;
     if (q.confetti !== false) for (let i = 0; i < 40; i++) { const s = document.createElement('div'); s.className = 'confetti'; s.textContent = ['⭐', '🎉', '✨', '🌟', '🎈'][i % 5]; s.style.left = Math.random() * 100 + 'vw'; s.style.animationDuration = 2 + Math.random() * 2.5 + 's'; s.style.animationDelay = Math.random() * .8 + 's'; document.body.appendChild(s); setTimeout(() => s.remove(), 5500); }
     if (q.speak) speak(q.speak);
-    setTimeout(() => { box.hidden = true; showing = false; setTimeout(showNext, 500); }, q.ms || 4500);
+    let closed = false; const close = () => { if (closed) return; closed = true; box.onclick = null; box.hidden = true; showing = false; setTimeout(showNext, 500); };
+    if (q.adhan) {
+      // الأذان: النافذة تبقى لين يخلص (ضغطة عليها توقفه)
+      box.onclick = () => { stopAdhan(); close(); };
+      playAdhan(q.adhan).then(ok => { if (!ok) { if (settings().speakOn !== false) speak(q.title); setTimeout(close, 15000); } else adhanAudio.onended = () => setTimeout(close, 4000); });
+    }
+    setTimeout(() => { if (q.adhan) stopAdhan(); close(); }, q.ms || 4500);
   };
   const announce = () => {
     const m = dailyMessage(); if (!m) return;
@@ -2482,7 +2555,13 @@ function displayView() {
   const keepAwake = () => navigator.wakeLock?.request('screen').then(l => (lock = l)).catch(() => {});
   const onVis = () => { if (document.visibilityState === 'visible') keepAwake(); };
   keepAwake(); document.addEventListener('visibilitychange', onVis);
-  return { update, destroy() { timers.forEach(clearInterval); clearTimeout(sceneTimer); document.removeEventListener('visibilitychange', onVis); lock?.release?.(); $('#celebrate').hidden = true; } };
+  // الأذان يحتاج ضغطة وحدة على الشاشة بعد فتحها (قانون المتصفحات للصوت)
+  if (adhanCfg().on && !adhanUnlocked) {
+    const b = document.createElement('button'); b.id = 'adhanUnlock'; b.className = 'adhan-unlock'; b.textContent = '🔊 اضغط هنا مرة وحدة عشان يشتغل صوت الأذان';
+    document.body.appendChild(b); b.onclick = e => { e.stopPropagation(); unlockAudio(); toast('تمام 🔊 الأذان جاهز'); };
+    document.addEventListener('pointerdown', unlockAudio, { once: true });
+  }
+  return { update, destroy() { timers.forEach(clearInterval); clearTimeout(sceneTimer); document.removeEventListener('visibilitychange', onVis); lock?.release?.(); stopAdhan(); document.getElementById('adhanUnlock')?.remove(); $('#celebrate').hidden = true; } };
 }
 
 start();
