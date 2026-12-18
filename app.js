@@ -2203,6 +2203,7 @@ function settingsTab(el) {
       <div class="card"><h3 style="margin-top:0">📺 حجم الكلام والصور في شاشة البيت</h3>
         <div class="seg" id="dsz">${[['normal', 'عادي'], ['large', 'كبير'], ['xl', 'كبير جدًا']].map(([v, l]) => `<button data-dsz="${v}" class="${(d.settings.displaySize || 'large') === v ? 'on' : ''}">${l}</button>`).join('')}</div>
         <p class="small muted" style="margin:6px 0 0">وتقدر تكبّر أو تصغّر من الشاشة نفسها: حرّك الماوس عليها وبتطلع أزرار A＋ و A－ (تنحفظ لهالشاشة بس).</p></div>
+      <div class="card" id="voiceCard"></div>
       <div class="card" id="adhanCard"></div>
       <div class="card"><h3 style="margin-top:0">🏅 الأوسمة</h3>
         <p class="small muted" style="margin-top:0">كل مساحة هدفها الأسبوعي ${Math.max(1, Math.round((d.settings.weeklyTarget || 400) / Math.max(1, d.categories.length)))} نقطة (هدف الأسبوع ÷ عدد المساحات).</p>
@@ -2270,6 +2271,7 @@ function settingsTab(el) {
     $('#st', el).onchange = e => (d.settings.speakTime = e.target.value || '19:30');
     $('#so', el).onchange = e => (d.settings.speakOn = e.target.checked);
     adhanSettings($('#adhanCard', el), d);
+    voiceCard($('#voiceCard', el));
     $$('[data-dsz]', el).forEach(b => b.onclick = () => { d.settings.displaySize = b.dataset.dsz; $$('[data-dsz]', el).forEach(x => x.classList.toggle('on', x === b)); localStorage.removeItem('nj_dz'); });
     $('#annNow', el).onclick = () => { store.saveConfig({ ...JSON.parse(JSON.stringify(state.config)), announceAt: Date.now() }).catch(fail); toast('📣 الشاشة بتتكلم الحين'); };
     $('#copy', el).onclick = () => { navigator.clipboard?.writeText(displayUrl).then(() => toast('انسخ ✅'), () => $('#durl').select()); };
@@ -2287,7 +2289,7 @@ function settingsTab(el) {
       const nb = d.members.find(m => m.role === 'kid' && m.status !== 'pending' && !validBirth(m.birth)); if (nb) return toast(`تاريخ ميلاد ${nb.name} مطلوب`);
       const nk = d.members.find(m => m.role === 'kid' && m.status !== 'pending' && !/^\d{4}$/.test(m.pin || '')); if (nk) return toast(`حط رقم سري لـ${nk.name}`);
       if (!d.categories.length) return toast('لازم مجال واحد على الأقل');
-      ['wishes', 'rewardPlan', 'rewards', 'leagues', 'calendar'].forEach(k => { if (state.config[k] !== undefined) d[k] = state.config[k]; });
+      ['wishes', 'rewardPlan', 'rewards', 'leagues', 'calendar', 'voices'].forEach(k => { if (state.config[k] !== undefined) d[k] = state.config[k]; });
       if (madhhabChanged) { d.calendar = JSON.parse(JSON.stringify(calCfg())); d.calendar.packs.ahlulbayt = d.profile.madhhab === 'shia'; madhhabChanged = false; }
       store.saveConfig(JSON.parse(JSON.stringify(d))).catch(fail);
       toast('انحفظت الإعدادات ✅');
@@ -2340,14 +2342,145 @@ function dailyMessage() {
   const enc = others.length && !tie ? ` ويا ${others.join(' و')}، أنتم قريبين! كل عمل حلو اليوم يرفع البار حقكم. نؤمن فيكم 💪` : '';
   return { kid: tie ? null : top.k, title: tie ? '🔥 منافسة قوية!' : `👑 ${top.k.name} المتصدر ${PL()}`, text: praise + enc, pct: Math.round((top.pts / tgt) * 100) };
 }
-function speak(text) {
+// ---------- صوت الشاشة ----------
+// المتصفح ما يخلي الصفحة تتكلم إلا بعد ضغطة من أحد عليها، فنطلع زر كبير يفعّل الصوت مرة وحدة
+let soundOn = false;
+const arVoice = () => { const vs = window.speechSynthesis?.getVoices() || []; return vs.find(x => /^ar[-_]SA/i.test(x.lang)) || vs.find(x => /^ar/i.test(x.lang)) || null; };
+function speak(text, opts = {}) {
   try {
-    const synth = window.speechSynthesis; if (!synth) return;
-    const v = synth.getVoices().find(x => /^ar/i.test(x.lang));
-    if (!v) return; // ما في صوت عربي على الجهاز: نكتفي بالرسالة على الشاشة
-    const u = new SpeechSynthesisUtterance(text.replace(/[\u{1F300}-\u{1FAFF}☀-➿]/gu, '')); u.voice = v; u.lang = v.lang; u.rate = 0.95;
-    synth.cancel(); synth.speak(u);
+    const synth = window.speechSynthesis;
+    if (!synth) { toast('🔇 هالمتصفح ما يدعم الصوت الآلي'); return; }
+    if (!soundOn && !opts.unlock) { showSoundGate(); return; }
+    const clean = text.replace(/[\u{1F300}-\u{1FAFF}☀-➿]/gu, '');
+    const go = () => {
+      const v = arVoice();
+      const u = new SpeechSynthesisUtterance(clean);
+      if (v) u.voice = v;
+      u.lang = v ? v.lang : 'ar-SA'; u.rate = 0.95; u.volume = 1;
+      u.onerror = e => { if (e.error === 'not-allowed') { soundOn = false; showSoundGate(); } else if (e.error !== 'interrupted' && e.error !== 'canceled') toast('🔇 تعذر تشغيل الصوت: ' + e.error); };
+      synth.cancel(); synth.resume?.(); synth.speak(u);
+      if (!v) toast('⚠️ ما في صوت عربي على هالجهاز. سجّل الجمل بصوتك من الإعدادات، أو أضف صوت عربي من إعدادات الكلام في الجهاز', 7000);
+    };
+    // قائمة الأصوات تتحمل متأخر أحياناً: ننتظرها شوي بدل ما نسكت
+    if (!synth.getVoices().length) {
+      let done = false; const f = () => { if (done) return; done = true; go(); };
+      synth.addEventListener?.('voiceschanged', f, { once: true }); setTimeout(f, 1500);
+    } else go();
   } catch {}
+}
+function unlockSound() {
+  soundOn = true;
+  document.getElementById('sndGate')?.remove();
+  speak('تم تفعيل الصوت', { unlock: true });
+}
+function showSoundGate() {
+  if (soundOn || document.getElementById('sndGate') || !document.querySelector('.display')) return;
+  const b = document.createElement('button');
+  b.id = 'sndGate'; b.className = 'btn blue';
+  b.textContent = '🔊 اضغط هنا لتفعيل صوت الشاشة';
+  b.style.cssText = 'position:fixed;bottom:96px;left:50%;transform:translateX(-50%);z-index:9999;font-size:24px;padding:16px 30px;border-radius:999px;box-shadow:0 8px 30px rgba(0,0,0,.35)';
+  b.onclick = unlockSound;
+  document.body.appendChild(b);
+}
+
+// ---------- صوت الوالدين: مقاطع مسجلة تشتغل في الشاشة بدل الصوت الآلي ----------
+const VOICE_MAX_S = 8, VOICE_MAX_B64 = 90000, VOICE_TOTAL_B64 = 450000;
+const voiceClips = () => (Array.isArray(state.config?.voices) ? state.config.voices : []);
+const voiceClip = k => { const v = voiceClips().find(x => x.k === k); return v && typeof v.d === 'string' && /^data:audio\/[\w.+-]+(;[\w=.+-]+)*;base64,[A-Za-z0-9+/=]+$/.test(v.d) ? v.d : null; };
+let voiceAudio = null;
+function playVoice(keys) {
+  const src = [].concat(keys || []).map(voiceClip).find(Boolean);
+  if (!src) return Promise.resolve(false);
+  try {
+    window.speechSynthesis?.cancel(); voiceAudio?.pause();
+    voiceAudio = new Audio(src); voiceAudio.volume = 1;
+    return voiceAudio.play().then(() => true, e => { if (e?.name === 'NotAllowedError') { soundOn = false; showSoundGate(); } return false; });
+  } catch { return Promise.resolve(false); }
+}
+// صوتك أولاً، وإذا ما في تسجيل نرجع للصوت الآلي
+function say(keys, text) {
+  if (!soundOn) { showSoundGate(); return; }
+  playVoice(keys).then(ok => { if (!ok && text) speak(text); });
+}
+const VOICE_SLOTS = () => [
+  { k: 'daily', label: '📣 رسالة الشاشة العامة', hint: 'يلا يا أبطال! كل عمل حلو يعطيكم نجوم، نؤمن فيكم' },
+  ...kids().flatMap(k => [
+    { k: 'lead_' + k.id, label: `👑 ${k.name} في الصدارة (رسالة الشاشة)`, hint: `ما شاء الله يا ${k.name}! أنت المتصدر، استمر يا بطل` },
+    { k: 'star_' + k.id, label: `🌟 لحظة فخر أو وسام لـ${k.name}`, hint: `ما شاء الله يا ${k.name}، فخورين فيك!` },
+    { k: 'champ_' + k.id, label: `🏆 ${k.name} بطل الأسبوع`, hint: `مبروك يا ${k.name}، أنت بطل الأسبوع!` },
+  ]),
+  { k: 'prayer', label: '🕌 وقت الصلاة (إذا الأذان مو مفعّل)', hint: 'يلا يا أبطال، حان وقت الصلاة' },
+];
+const blobToDataUrl = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+// إذا المقطع كبير (بعض الجوالات تسجل بجودة عالية) نصغّره لملف WAV أحادي بمعدل أقل
+async function shrinkVoice(blob) {
+  const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return null;
+  const ctx = new Ctx(); let buf;
+  try { buf = await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { ctx.close?.(); }
+  const dur = Math.min(buf.duration, VOICE_MAX_S + 1);
+  const rate = Math.max(6000, Math.min(16000, Math.floor((VOICE_MAX_B64 * 0.74 - 100) / dur)));
+  const n = Math.floor(dur * rate);
+  const off = new OfflineAudioContext(1, n, rate);
+  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+  const out = (await off.startRendering()).getChannelData(0);
+  const ab = new ArrayBuffer(44 + n); const dv = new DataView(ab);
+  const str = (o, s) => [...s].forEach((ch, i) => dv.setUint8(o + i, ch.charCodeAt(0)));
+  str(0, 'RIFF'); dv.setUint32(4, 36 + n, true); str(8, 'WAVE'); str(12, 'fmt '); dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, rate, true); dv.setUint32(28, rate, true);
+  dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); str(36, 'data'); dv.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) dv.setUint8(44 + i, Math.round((Math.max(-1, Math.min(1, out[i])) + 1) * 127.5));
+  return new Blob([ab], { type: 'audio/wav' });
+}
+function voiceCard(el) {
+  let rec = null; let testAudio = null;
+  const stopTest = () => { testAudio?.pause(); testAudio = null; };
+  const save = async (k, blob) => {
+    if (blob.size < 1500) return toast('التسجيل قصير، جرّب مرة ثانية');
+    let d = await blobToDataUrl(blob);
+    if (d.length > VOICE_MAX_B64) { try { const s = await shrinkVoice(blob); if (s) d = await blobToDataUrl(s); } catch (e) { console.warn(e); } }
+    if (d.length > VOICE_MAX_B64) return toast('المقطع كبير، سجّل جملة أقصر');
+    const total = voiceClips().filter(v => v.k !== k).reduce((a, v) => a + (v.d?.length || 0), 0) + d.length;
+    if (total > VOICE_TOTAL_B64) return toast('امتلت مساحة الأصوات، احذف مقطع قبل');
+    await saveFresh(c => { c.voices = [...(Array.isArray(c.voices) ? c.voices : []).filter(v => v.k !== k), { k, d, at: Date.now() }]; });
+    toast('انحفظ صوتك ✅ والشاشة بتستخدمه');
+  };
+  const start = async k => {
+    stopTest();
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
+    catch (e) { console.warn(e); return toast('ما قدرنا نفتح المايك. اسمح للمتصفح يستخدم المايكروفون'); }
+    const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported?.(t)) || '';
+    let mr;
+    try { mr = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 24000 }); }
+    catch { mr = new MediaRecorder(stream); }
+    const chunks = [];
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    mr.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop()); clearInterval(rec?.timer); rec = null; draw();
+      try { await save(k, new Blob(chunks, { type: (mr.mimeType || type || 'audio/webm').split(';')[0] })); } catch (e) { console.warn(e); toast('ما انحفظ التسجيل، جرّب مرة ثانية'); }
+      draw();
+    };
+    rec = { k, mr, left: VOICE_MAX_S, timer: setInterval(() => { if (!rec) return; rec.left--; if (rec.left <= 0) { if (rec.mr.state === 'recording') rec.mr.stop(); } else draw(); }, 1000) };
+    mr.start(); draw();
+  };
+  const draw = () => {
+    const have = new Set(voiceClips().filter(v => voiceClip(v.k)).map(v => v.k));
+    const sup = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+    el.innerHTML = `<h3 style="margin-top:0">🎙️ صوتك في شاشة البيت</h3>
+      <p class="small muted" style="margin-top:0">سجّل الجمل بصوتك من جوالك، والشاشة تشغّلها بدل الصوت الآلي. كل مقطع لين ${VOICE_MAX_S} ثواني، واللي ما تسجله يطلع بالصوت الآلي.</p>
+      ${sup ? '' : '<p class="small">⚠️ هالمتصفح ما يدعم التسجيل. جرّب من Chrome أو Safari محدّث.</p>'}
+      ${VOICE_SLOTS().map(s => { const on = rec?.k === s.k; return `<div style="padding:8px 0;border-top:1px solid rgba(0,0,0,.08)">
+        <div class="row" style="justify-content:space-between;gap:6px;flex-wrap:wrap"><b class="small">${esc(s.label)} ${have.has(s.k) ? '✅' : ''}</b>
+          <div class="row" style="gap:6px">
+            <button class="btn ${on ? 'red' : 'blue'} sm" data-vrec="${esc(s.k)}" ${sup && (!rec || on) ? '' : 'disabled'}>${on ? `⏹ وقف (${rec.left})` : (have.has(s.k) ? '🎙️ أعد التسجيل' : '🎙️ سجّل')}</button>
+            ${have.has(s.k) && !on ? `<button class="btn ghost sm" data-vplay="${esc(s.k)}">▶︎ اسمع</button><button class="btn ghost sm" data-vdel="${esc(s.k)}">🗑</button>` : ''}
+          </div></div>
+        <div class="small muted">مثال تقوله: «${esc(s.hint)}»</div></div>`; }).join('')}`;
+    $$('[data-vrec]', el).forEach(b => b.onclick = () => { const k = b.dataset.vrec; if (rec?.k === k) { if (rec.mr.state === 'recording') rec.mr.stop(); } else if (!rec) start(k); });
+    $$('[data-vplay]', el).forEach(b => b.onclick = () => { stopTest(); const src = voiceClip(b.dataset.vplay); if (!src) return; testAudio = new Audio(src); testAudio.play().catch(() => toast('ما اشتغل المقطع على هالجهاز')); });
+    $$('[data-vdel]', el).forEach(b => b.onclick = () => { const k = b.dataset.vdel; stopTest(); saveFresh(c => { c.voices = (Array.isArray(c.voices) ? c.voices : []).filter(v => v.k !== k); }).then(() => { toast('انحذف المقطع'); draw(); }); });
+  };
+  draw();
 }
 
 // حجم عناصر الشاشة: إعداد للعائلة، وكل جهاز شاشة يقدر يكبّر أو يصغّر لنفسه
@@ -2372,8 +2505,13 @@ function displayView() {
   const setDz = v => { v = Math.round(Math.min(2.2, Math.max(.8, v)) * 10) / 10; localStorage.setItem('nj_dz', v); applyDz(v); toast(`حجم الشاشة ${Math.round(v * 100)}%`); };
   $('#dzUp').onclick = () => setDz(displayZoom() + .1);
   $('#dzDown').onclick = () => setDz(displayZoom() - .1);
-  $('#fs').onclick = () => { document.documentElement.requestFullscreen?.().catch(() => {}); window.speechSynthesis?.getVoices(); };
+  $('#fs').onclick = () => { document.documentElement.requestFullscreen?.().catch(() => {}); if (!soundOn) unlockSound(); };
   window.speechSynthesis?.getVoices?.();
+  if (navigator.userActivation?.hasBeenActive) soundOn = true; else showSoundGate();
+  // أي ضغطة على الشاشة (أو زر في الكيبورد والريموت) تفعّل الصوت
+  const firstTap = () => { if (!soundOn) unlockSound(); };
+  document.addEventListener('pointerdown', firstTap, { once: true });
+  document.addEventListener('keydown', firstTap, { once: true });
 
   // المشاهد تتبدل: السباق (الأساسي)، المجالات، المشاريع، وأول يوم في الأسبوع: بطل الأسبوع الماضي
   const fixed = location.hash.split('/')[1];
@@ -2492,7 +2630,7 @@ function displayView() {
     const k = Object.keys(t).find(x => x !== 'sunrise' && Math.abs(Date.now() - t[x]) < 60000);
     if (k && k !== lastPrayerKey && ready) {
       lastPrayerKey = k; const ad = adhanCfg(); const withAdhan = ad.on && ad.prayers[k];
-      queue.unshift({ emoji: '🕌', title: `حان الآن وقت صلاة ${PRAYER_NAMES[k]}`, text: withAdhan ? (k === 'fajr' ? 'صباح الخير والبركة 🤍 يلا نقوم للصلاة' : 'يلا يا أبطال، نقوم للصلاة 🤍') : 'يلا يا أبطال، نقوم للصلاة 🤍', ms: withAdhan ? 180000 : 12000, confetti: false, adhan: withAdhan ? k : null, speak: !withAdhan && settings().speakOn !== false ? `حان الآن وقت صلاة ${PRAYER_NAMES[k]}` : '' });
+      queue.unshift({ emoji: '🕌', title: `حان الآن وقت صلاة ${PRAYER_NAMES[k]}`, text: withAdhan ? (k === 'fajr' ? 'صباح الخير والبركة 🤍 يلا نقوم للصلاة' : 'يلا يا أبطال، نقوم للصلاة 🤍') : 'يلا يا أبطال، نقوم للصلاة 🤍', ms: withAdhan ? 180000 : 12000, confetti: false, adhan: withAdhan ? k : null, speak: !withAdhan && settings().speakOn !== false ? `حان الآن وقت صلاة ${PRAYER_NAMES[k]}` : '', voice: !withAdhan && settings().speakOn !== false ? 'prayer' : null });
       showNext();
     }
   };
@@ -2506,7 +2644,7 @@ function displayView() {
     box.innerHTML = `<div class="msg ${q.long ? 'long' : ''} ${q.gold ? 'gold' : ''}">${faceEl}<div class="t">${esc(q.title)}</div><div class="s">${esc(q.text || '')}</div></div>`;
     box.hidden = false;
     if (q.confetti !== false) for (let i = 0; i < 40; i++) { const s = document.createElement('div'); s.className = 'confetti'; s.textContent = ['⭐', '🎉', '✨', '🌟', '🎈'][i % 5]; s.style.left = Math.random() * 100 + 'vw'; s.style.animationDuration = 2 + Math.random() * 2.5 + 's'; s.style.animationDelay = Math.random() * .8 + 's'; document.body.appendChild(s); setTimeout(() => s.remove(), 5500); }
-    if (q.speak) speak(q.speak);
+    if (q.voice || q.speak) say(q.voice, q.speak);
     let closed = false; const close = () => { if (closed) return; closed = true; box.onclick = null; box.hidden = true; showing = false; setTimeout(showNext, 500); };
     if (q.adhan) {
       // الأذان: النافذة تبقى لين يخلص (ضغطة عليها توقفه)
@@ -2519,7 +2657,7 @@ function displayView() {
     const m = dailyMessage(); if (!m) return;
     const occ = moodLine(todayMood());
     const txt = (occ ? occ + ' · ' : '') + m.text;
-    queue.push({ kid: m.kid, emoji: '📣', title: m.title, text: txt, speak: txt.replace(/[^\u0600-\u06FF0-9\s،.!؟]/g, ' '), ms: 18000, long: true });
+    queue.push({ kid: m.kid, emoji: '📣', title: m.title, text: txt, speak: txt.replace(/[^\u0600-\u06FF0-9\s،.!؟]/g, ' '), voice: m.kid ? ['lead_' + m.kid.id, 'daily'] : 'daily', ms: 18000, long: true });
     showNext();
   };
   let lastAnnounceAt = state.config.announceAt || 0;
@@ -2529,7 +2667,7 @@ function displayView() {
     if (ready) for (const e of state.entries) {
       if (e.status === 'approved' && seen.get(e.id) !== 'approved' && e.score > 0 && Date.now() - (e.approvedAt || e.createdAt) < 10 * 60000) {
         const k = member(e.kidId); const c = cat(e.catId);
-        if (k && e.star) queue.push({ kid: k, title: `🌟 لحظة فخر: ${k.name}!`, text: `${e.desc}${e.praise ? ` · 💬 ${e.praise}` : ''}`, speak: `ما شاء الله يا ${k.name}! ${e.praise || 'فخورين فيك'}`, ms: 9000, long: true, gold: true });
+        if (k && e.star) queue.push({ kid: k, title: `🌟 لحظة فخر: ${k.name}!`, text: `${e.desc}${e.praise ? ` · 💬 ${e.praise}` : ''}`, speak: `ما شاء الله يا ${k.name}! ${e.praise || 'فخورين فيك'}`, voice: 'star_' + k.id, ms: 9000, long: true, gold: true });
         else if (k) queue.push({ kid: k, title: `${k.name} ⭐ +${e.score}`, text: `${c.icon} ${e.desc || c.name}` });
       }
     }
@@ -2542,7 +2680,7 @@ function displayView() {
     const at = state.config.announceAt || 0;
     if (at > lastAnnounceAt) { lastAnnounceAt = at; if (Date.now() - at < 5 * 60000) announce(); }
     statsCache = {};
-    if (ready) kids().forEach(k => newBadges(k.id, 'display').forEach(key => { const l = badgeLabel(key); queue.push({ kid: k, title: `${l.icon} ${k.name}: ${l.title}!`, text: l.text, ms: 7000, gold: true, speak: `مبروك يا ${k.name}، ${l.title}` }); }));
+    if (ready) kids().forEach(k => newBadges(k.id, 'display').forEach(key => { const l = badgeLabel(key); queue.push({ kid: k, title: `${l.icon} ${k.name}: ${l.title}!`, text: l.text, ms: 7000, gold: true, speak: `مبروك يا ${k.name}، ${l.title}`, voice: 'star_' + k.id }); }));
     drawValues(); drawScene(); drawFoot(); showNext();
   };
 
@@ -2553,8 +2691,9 @@ function displayView() {
     // أول يوم في الأسبوع: احتفال ببطل الأسبوع الماضي (مرة وحدة)
     const wk = String(periodStart('week'));
     const champ = lastWeekChampion();
-    if (champ && state.loaded.entries && localStorage.getItem('nj_champ') !== wk) { localStorage.setItem('nj_champ', wk); queue.push({ kid: champ.k, title: `🏆 ${champ.k.name} بطل الأسبوع!`, text: `${champ.pts} نقطة. مبروك يا بطل، والأسبوع الجديد بدأ للكل 🌟`, speak: `مبروك يا ${champ.k.name}، أنت بطل الأسبوع!`, ms: 10000 }); showNext(); }
-    if (d.getHours() === 3 && d.getMinutes() < 2 && navigator.onLine) location.reload();
+    if (champ && state.loaded.entries && localStorage.getItem('nj_champ') !== wk) { localStorage.setItem('nj_champ', wk); queue.push({ kid: champ.k, title: `🏆 ${champ.k.name} بطل الأسبوع!`, text: `${champ.pts} نقطة. مبروك يا بطل، والأسبوع الجديد بدأ للكل 🌟`, speak: `مبروك يا ${champ.k.name}، أنت بطل الأسبوع!`, voice: 'champ_' + champ.k.id, ms: 10000 }); showNext(); }
+    // التحديث الليلي يقفل الصوت من جديد (يحتاج ضغطة)، فما نسويه إذا الصوت مفعّل
+    if (!soundOn && d.getHours() === 3 && d.getMinutes() < 2 && navigator.onLine) location.reload();
   };
   let sceneTimer;
   const nextScene = () => {
