@@ -2389,7 +2389,7 @@ function drawSndState() {
   let b = document.getElementById('sndState');
   if (!b) {
     b = document.createElement('button'); b.id = 'sndState';
-    b.style.cssText = 'position:fixed;top:10px;left:10px;z-index:9998;font:700 15px inherit;padding:6px 12px;border-radius:999px;border:0;background:rgba(255,255,255,.85);box-shadow:0 2px 8px rgba(0,0,0,.2);cursor:pointer;font-family:inherit';
+    b.style.cssText = 'position:fixed;top:4px;right:4px;z-index:9998;font:700 13px inherit;padding:3px 10px;opacity:.85;border-radius:999px;border:0;background:rgba(255,255,255,.85);box-shadow:0 2px 8px rgba(0,0,0,.2);cursor:pointer;font-family:inherit';
     b.onclick = e => { e.stopPropagation(); if (!soundOn) unlockSound(); else say('daily', 'هذي تجربة لصوت الشاشة'); };
     document.body.appendChild(b);
   }
