@@ -2379,9 +2379,23 @@ function speak(text, opts = {}) {
 function unlockSound() {
   soundOn = true;
   document.getElementById('sndGate')?.remove();
+  drawSndState();
   speak('تم تفعيل الصوت', { unlock: true });
 }
+// زر صغير دايم في زاوية الشاشة: يبين حالة الصوت، والضغط عليه يجرب الصوت (تسجيلك أو الآلي)
+function drawSndState() {
+  if (!document.querySelector('.display')) return;
+  let b = document.getElementById('sndState');
+  if (!b) {
+    b = document.createElement('button'); b.id = 'sndState';
+    b.style.cssText = 'position:fixed;top:10px;left:10px;z-index:9998;font:700 15px inherit;padding:6px 12px;border-radius:999px;border:0;background:rgba(255,255,255,.85);box-shadow:0 2px 8px rgba(0,0,0,.2);cursor:pointer;font-family:inherit';
+    b.onclick = e => { e.stopPropagation(); if (!soundOn) unlockSound(); else say('daily', 'هذي تجربة لصوت الشاشة'); };
+    document.body.appendChild(b);
+  }
+  b.textContent = soundOn ? '🔊 جرّب الصوت' : '🔇 فعّل الصوت';
+}
 function showSoundGate() {
+  drawSndState();
   if (soundOn || document.getElementById('sndGate') || !document.querySelector('.display')) return;
   const b = document.createElement('button');
   b.id = 'sndGate'; b.className = 'btn blue';
@@ -2516,6 +2530,7 @@ function displayView() {
   $('#fs').onclick = () => { document.documentElement.requestFullscreen?.().catch(() => {}); if (!soundOn) unlockSound(); };
   window.speechSynthesis?.getVoices?.();
   if (navigator.userActivation?.hasBeenActive) soundOn = true; else showSoundGate();
+  drawSndState();
   // أي ضغطة على الشاشة (أو زر في الكيبورد والريموت) تفعّل الصوت
   const firstTap = () => { if (!soundOn) unlockSound(); };
   document.addEventListener('pointerdown', firstTap, { once: true });
@@ -2721,7 +2736,7 @@ function displayView() {
     document.body.appendChild(b); b.onclick = e => { e.stopPropagation(); unlockAudio(); toast('تمام 🔊 الأذان جاهز'); };
     document.addEventListener('pointerdown', unlockAudio, { once: true });
   }
-  return { update, destroy() { timers.forEach(clearInterval); clearTimeout(sceneTimer); document.removeEventListener('visibilitychange', onVis); lock?.release?.(); stopAdhan(); document.getElementById('adhanUnlock')?.remove(); app.style.removeProperty('--dz'); app.style.removeProperty('--dzh'); $('#celebrate').hidden = true; } };
+  return { update, destroy() { timers.forEach(clearInterval); clearTimeout(sceneTimer); document.removeEventListener('visibilitychange', onVis); lock?.release?.(); stopAdhan(); document.getElementById('adhanUnlock')?.remove(); document.getElementById('sndState')?.remove(); document.getElementById('sndGate')?.remove(); app.style.removeProperty('--dz'); app.style.removeProperty('--dzh'); $('#celebrate').hidden = true; } };
 }
 
 start();
