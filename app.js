@@ -1979,6 +1979,7 @@ function approveTab(root, me) {
   };
   $('#vNow', root).onclick = () => { store.saveConfig({ ...JSON.parse(JSON.stringify(state.config)), announceAt: Date.now() }).catch(fail); toast('📣 الشاشة بتتكلم الحين'); };
   const el = $('#apprBody', root);
+  migrateVoices().catch(e => console.warn(e));
   const base = {}; const praise = {};
   const update = () => {
     const pend = sortedEntries().filter(e => e.status === 'pending' && kids().includes(member(e.kidId)));
@@ -2422,7 +2423,11 @@ function playVoice(keys) {
 // صوتك أولاً، وإذا ما في تسجيل نرجع للصوت الآلي
 function say(keys, text) {
   if (!soundOn) { showSoundGate(); return; }
-  playVoice(keys).then(ok => { if (!ok && text) speak(text); });
+  playVoice(keys).then(ok => {
+    if (ok) return;
+    if (!window.speechSynthesis) { const has = [].concat(keys || []).some(voiceClip); toast(has ? '🔇 الشاشة ما قدرت تشغّل تسجيلك. افتح صفحة الوالدين في الجوال عشان يتحول لصيغة تناسب الشاشة' : '🎙️ ما في تسجيل بصوتك لهالرسالة. سجّله من صفحة الوالدين', 7000); return; }
+    if (text) speak(text);
+  });
 }
 const VOICE_SLOTS = () => [
   { k: 'daily', label: '📣 رسالة الشاشة العامة', hint: 'يلا يا أبطال! كل عمل حلو يعطيكم نجوم، نؤمن فيكم' },
@@ -2435,31 +2440,51 @@ const VOICE_SLOTS = () => [
 ];
 const blobToDataUrl = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
 // إذا المقطع كبير (بعض الجوالات تسجل بجودة عالية) نصغّره لملف WAV أحادي بمعدل أقل
-async function shrinkVoice(blob) {
-  const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return null;
+// نحول كل تسجيل لملف WAV بسيط: يشتغل على كل الشاشات والتلفزيونات (بعضها ما يشغل صيغة الجوال)
+// ونقص السكوت من البداية والنهاية عشان يصغر الحجم
+async function toWav(blob) {
+  const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx || !window.OfflineAudioContext) return null;
   const ctx = new Ctx(); let buf;
   try { buf = await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { ctx.close?.(); }
-  const dur = Math.min(buf.duration, VOICE_MAX_S + 1);
-  const rate = Math.max(6000, Math.min(16000, Math.floor((VOICE_MAX_B64 * 0.74 - 100) / dur)));
+  const ch = buf.getChannelData(0); const sr = buf.sampleRate;
+  let a = 0, z = ch.length - 1; const th = 0.02;
+  while (a < z && Math.abs(ch[a]) < th) a++;
+  while (z > a && Math.abs(ch[z]) < th) z--;
+  a = Math.max(0, a - Math.floor(0.15 * sr)); z = Math.min(ch.length - 1, z + Math.floor(0.25 * sr));
+  const dur = Math.max(0.3, Math.min((z - a) / sr, VOICE_MAX_S + 1));
+  const rate = Math.max(6000, Math.min(11025, Math.floor((VOICE_MAX_B64 * 0.74 - 100) / dur)));
   const n = Math.floor(dur * rate);
   const off = new OfflineAudioContext(1, n, rate);
-  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start(0, a / sr);
   const out = (await off.startRendering()).getChannelData(0);
+  let peak = 0; for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(out[i]));
+  const gain = peak > 0.01 ? Math.min(4, 0.95 / peak) : 1; // نرفع الصوت شوي إذا التسجيل واطي
   const ab = new ArrayBuffer(44 + n); const dv = new DataView(ab);
-  const str = (o, s) => [...s].forEach((ch, i) => dv.setUint8(o + i, ch.charCodeAt(0)));
+  const str = (o, t) => [...t].forEach((c, i) => dv.setUint8(o + i, c.charCodeAt(0)));
   str(0, 'RIFF'); dv.setUint32(4, 36 + n, true); str(8, 'WAVE'); str(12, 'fmt '); dv.setUint32(16, 16, true);
   dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, rate, true); dv.setUint32(28, rate, true);
   dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); str(36, 'data'); dv.setUint32(40, n, true);
-  for (let i = 0; i < n; i++) dv.setUint8(44 + i, Math.round((Math.max(-1, Math.min(1, out[i])) + 1) * 127.5));
+  for (let i = 0; i < n; i++) dv.setUint8(44 + i, Math.round((Math.max(-1, Math.min(1, out[i] * gain)) + 1) * 127.5));
   return new Blob([ab], { type: 'audio/wav' });
 }
+// التسجيلات القديمة (قبل التحويل لـ WAV) نحولها مرة وحدة من جوال الوالدين
+async function migrateVoices() {
+  const old = voiceClips().filter(v => voiceClip(v.k) && !v.d.startsWith('data:audio/wav'));
+  if (!old.length) return;
+  const conv = {};
+  for (const v of old) { try { const w = await toWav(await (await fetch(v.d)).blob()); if (w) conv[v.k] = await blobToDataUrl(w); } catch (e) { console.warn(e); } }
+  if (!Object.keys(conv).length) return;
+  await saveFresh(c => { c.voices = (Array.isArray(c.voices) ? c.voices : []).map(v => conv[v.k] && conv[v.k].length <= VOICE_MAX_B64 ? { ...v, d: conv[v.k] } : v); });
+}
 function voiceCard(el) {
+  migrateVoices().catch(e => console.warn(e));
   let rec = null; let testAudio = null;
   const stopTest = () => { testAudio?.pause(); testAudio = null; };
   const save = async (k, blob) => {
     if (blob.size < 1500) return toast('التسجيل قصير، جرّب مرة ثانية');
-    let d = await blobToDataUrl(blob);
-    if (d.length > VOICE_MAX_B64) { try { const s = await shrinkVoice(blob); if (s) d = await blobToDataUrl(s); } catch (e) { console.warn(e); } }
+    let d = null;
+    try { const w = await toWav(blob); if (w) d = await blobToDataUrl(w); } catch (e) { console.warn(e); }
+    if (!d) d = await blobToDataUrl(blob);
     if (d.length > VOICE_MAX_B64) return toast('المقطع كبير، سجّل جملة أقصر');
     const total = voiceClips().filter(v => v.k !== k).reduce((a, v) => a + (v.d?.length || 0), 0) + d.length;
     if (total > VOICE_TOTAL_B64) return toast('امتلت مساحة الأصوات، احذف مقطع قبل');
