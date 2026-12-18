@@ -1,9 +1,9 @@
 // يحفظ نسخة من الصفحة في الجهاز عشان تفتح حتى لو النت مقطوع
-const CACHE = 'nujoom-v20';
+const CACHE = 'nujoom-v21';
 const SHELL = ['./icon-192.png', './', './index.html', './app.js', './templates.js', './style.css', './firebase-config.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -21,8 +21,9 @@ self.addEventListener('fetch', e => {
   const cacheable = sameOrigin || url.hostname === 'www.gstatic.com' || url.hostname.endsWith('fonts.googleapis.com') || url.hostname.endsWith('fonts.gstatic.com');
   if (!cacheable) return; // قاعدة البيانات نفسها تتعامل مع وضع عدم الاتصال
   // الشبكة أولاً لملفات الصفحة (عشان التحديثات توصل)، وإذا ما في نت نرجع للنسخة المحفوظة
+  // ملفاتنا نجيبها من السيرفر مباشرة بدون ذاكرة المتصفح (GitHub يخليها ١٠ دقايق) عشان التحديث يوصل على طول
   e.respondWith(
-    fetch(req).then(res => {
+    (sameOrigin && req.mode !== 'navigate' ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(req)).then(res => {
       if (res && (res.ok || res.type === 'opaque')) {
         const copy = res.clone();
         caches.open(CACHE).then(c => c.put(req, copy));
