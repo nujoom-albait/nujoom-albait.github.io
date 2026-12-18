@@ -1968,7 +1968,17 @@ function parentView() {
   };
 }
 
-function approveTab(el, me) {
+function approveTab(root, me) {
+  // زر تسجيل الرسالة الصوتية فوق الاعتمادات (منفصل عشان تحديث القائمة ما يقطع التسجيل)
+  root.innerHTML = `<div class="card voice-top"><button class="btn blue block" id="vOpen" style="font-size:18px;padding:14px">🎙️ تسجيل رسالة صوتية للشاشة</button><div id="vPanel" hidden style="margin-top:12px"><div id="vCard"></div><button class="btn green block" id="vNow" style="margin-top:10px">📣 خل الشاشة تتكلم الحين</button></div></div><div id="apprBody"></div>`;
+  let vMounted = false;
+  $('#vOpen', root).onclick = () => {
+    const p = $('#vPanel', root); p.hidden = !p.hidden;
+    $('#vOpen', root).textContent = p.hidden ? '🎙️ تسجيل رسالة صوتية للشاشة' : '▲ إخفاء التسجيل';
+    if (!p.hidden && !vMounted) { vMounted = true; voiceCard($('#vCard', root)); }
+  };
+  $('#vNow', root).onclick = () => { store.saveConfig({ ...JSON.parse(JSON.stringify(state.config)), announceAt: Date.now() }).catch(fail); toast('📣 الشاشة بتتكلم الحين'); };
+  const el = $('#apprBody', root);
   const base = {}; const praise = {};
   const update = () => {
     const pend = sortedEntries().filter(e => e.status === 'pending' && kids().includes(member(e.kidId)));
@@ -2203,7 +2213,6 @@ function settingsTab(el) {
       <div class="card"><h3 style="margin-top:0">📺 حجم الكلام والصور في شاشة البيت</h3>
         <div class="seg" id="dsz">${[['normal', 'عادي'], ['large', 'كبير'], ['xl', 'كبير جدًا']].map(([v, l]) => `<button data-dsz="${v}" class="${(d.settings.displaySize || 'large') === v ? 'on' : ''}">${l}</button>`).join('')}</div>
         <p class="small muted" style="margin:6px 0 0">وتقدر تكبّر أو تصغّر من الشاشة نفسها: حرّك الماوس عليها وبتطلع أزرار A＋ و A－ (تنحفظ لهالشاشة بس).</p></div>
-      <div class="card" id="voiceCard"></div>
       <div class="card" id="adhanCard"></div>
       <div class="card"><h3 style="margin-top:0">🏅 الأوسمة</h3>
         <p class="small muted" style="margin-top:0">كل مساحة هدفها الأسبوعي ${Math.max(1, Math.round((d.settings.weeklyTarget || 400) / Math.max(1, d.categories.length)))} نقطة (هدف الأسبوع ÷ عدد المساحات).</p>
@@ -2271,7 +2280,6 @@ function settingsTab(el) {
     $('#st', el).onchange = e => (d.settings.speakTime = e.target.value || '19:30');
     $('#so', el).onchange = e => (d.settings.speakOn = e.target.checked);
     adhanSettings($('#adhanCard', el), d);
-    voiceCard($('#voiceCard', el));
     $$('[data-dsz]', el).forEach(b => b.onclick = () => { d.settings.displaySize = b.dataset.dsz; $$('[data-dsz]', el).forEach(x => x.classList.toggle('on', x === b)); localStorage.removeItem('nj_dz'); });
     $('#annNow', el).onclick = () => { store.saveConfig({ ...JSON.parse(JSON.stringify(state.config)), announceAt: Date.now() }).catch(fail); toast('📣 الشاشة بتتكلم الحين'); };
     $('#copy', el).onclick = () => { navigator.clipboard?.writeText(displayUrl).then(() => toast('انسخ ✅'), () => $('#durl').select()); };
